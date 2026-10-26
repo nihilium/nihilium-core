@@ -10,12 +10,12 @@ import { createKeccakMerkelTree, toPaddedHex } from "../src/lib/utils";
  */
 describe("EVMDataStreamDualMerkleNonZK proofs of earlier rounds", () => {
 
-    async function newStream(name: string) {
+    async function newStream(name: string, address?: string) {
         const signers = await ethers.getSigners();
-        const contract = await (await ethers.getContractFactory("EmpheralDualMerkleTreeKeccak")).deploy(signers[0], 24);
+        address ??= await (await (await ethers.getContractFactory("EmpheralDualMerkleTreeKeccak")).deploy(signers[0], 24)).getAddress();
         const persistence = new DataStreamFilePersistence(`./test_data/${name}_${Date.now()}`, createKeccakMerkelTree);
         // Publishing interval 0: every publishing tick closes a non-empty tree.
-        const stream = new EVMDataStreamDualMerkleNonZK(name, persistence, await contract.getAddress(), signers[0], 0, 24, 1000);
+        const stream = new EVMDataStreamDualMerkleNonZK(name, persistence, address, signers[0], 0, 24, 1000);
         await stream.initialize();
         return { stream, persistence };
     }
@@ -90,6 +90,27 @@ describe("EVMDataStreamDualMerkleNonZK proofs of earlier rounds", () => {
             expect(await stream.isProvable(value)).to.equal(true);
             expect((await stream.getProof(value)).globalIndex).to.be.a("number");
         }
+    });
+
+    /**
+     * Starting without local data rebuilds the rounds from chain events, which moves the anchored count
+     * after the filling tree index was first set. Posts then went to local_tree_1, 2, ... and were
+     * anchored as the chain's next rounds, so none of them could be proven.
+     */
+    it("posts into the chain's next round when started without local data", async function () {
+        this.timeout(120000);
+        const { stream: first } = await newStream("first");
+        await first.postData([toPaddedHex(4001n)]);
+        await anchorAll(first);
+
+        const { stream } = await newStream("fresh", first.getAddress());
+        await anchorAll(stream);
+        const value = toPaddedHex(4002n);
+        const [treeIndex] = await stream.postData([value]);
+        expect(treeIndex).to.equal(stream.getGlobalTreeIndex());
+
+        await anchorAll(stream);
+        expect((await stream.getProof(value)).globalIndex).to.equal(treeIndex);
     });
 
     /** Concurrent postData calls used to pass the old lock together and record the same leaf index. */

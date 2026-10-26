@@ -107,14 +107,18 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
         this.on_chain_publishing_state = await this.persistence.getOnChainPublishingState()
         this.globalValueTree = await this.persistence.getGlobalValueTree()
         this.globalDualTree = await this.persistence.getGlobalDualTree()
+        await this.loadFillingTree()
+        this.globalLeafTimestamps = await this.persistence.getGlobalLeafTimestamps()
+        this.globalLeafBlockHashes = await this.persistence.getGlobalLeafBlockHashes()
+        this.globalLeafEntries = await this.persistence.getGlobalLeafEntries()
+    }
+
+    private async loadFillingTree(): Promise<void> {
         await this.withTreeLock(async () => {
             // The tree postData is filling sits after the anchored trees and the ones queued for publishing.
             this.fillingTreeIndex = this.getGlobalTreeIndex() + this.on_chain_publishing_state.local_trees_to_process.length
             this.merkleTree = await this.persistence.getLocalTree(this.fillingTreeIndex)
         })
-        this.globalLeafTimestamps = await this.persistence.getGlobalLeafTimestamps()
-        this.globalLeafBlockHashes = await this.persistence.getGlobalLeafBlockHashes()
-        this.globalLeafEntries = await this.persistence.getGlobalLeafEntries()
     }
 
     async initialize(): Promise<void> {
@@ -204,6 +208,9 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
             this.on_chain_publishing_state.local_trees_to_process.filter(i => i >= this.getGlobalTreeIndex())
         this.on_chain_publishing_state.processing_local_tree = -1
         await this.persistence.setOnChainPublishingState(this.on_chain_publishing_state)
+        // Rebuilding from chain events can move the anchored count (e.g. starting without local data), and
+        // the filling tree index must follow it or new posts land in files of long-anchored rounds.
+        await this.loadFillingTree()
     }
 
     getGlobalTreeIndex(): number {
