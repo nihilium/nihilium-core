@@ -120,8 +120,9 @@ export class DataStreamFilePersistence implements IDataStreamPersistence {
     }
 
     /**
-     * The same global_value.txt, read positionally: line i is round i. Used to answer "which round is
-     * this occurrence in, and when was it anchored" without going through the root-keyed maps.
+     * The same global_value.txt, read positionally: line i is round i + 1, since value-tree leaf 0 is the
+     * zero leaf. Used to answer "which round is this occurrence in, and when was it anchored" without going
+     * through the root-keyed maps.
      */
     async getGlobalLeafEntries(): Promise<GlobalLeafEntry[]> {
         const entries: GlobalLeafEntry[] = [];

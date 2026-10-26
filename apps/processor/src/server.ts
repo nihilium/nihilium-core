@@ -131,8 +131,10 @@ async function main() {
 
   // Middleware
   app.use(cors({ origin: '*' })); // Allow all origins
-  app.use(express.json({ limit: '50mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '50mb' }));  
+  // inflate: false rejects compressed bodies (415) before decoding. Express 5's body-parser
+  // decodes br/zstd, which exposes the Brotli decoder (CVE-2026-111497) to unauthenticated input.
+  app.use(express.json({ limit: '50mb', inflate: false }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb', inflate: false }));
    // Parse URL-encoded bodies
   app.locals.processor = new Processor(
     privateKey, 

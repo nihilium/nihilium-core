@@ -123,13 +123,16 @@ async function main() {
 
     const app = express();
     app.use(cors({ origin: '*' }));
-    app.use(express.json());
-    
+    // inflate: false rejects compressed bodies (415) before decoding. Express 5's body-parser
+    // decodes br/zstd, which exposes the Brotli decoder (CVE-2026-111497) to unauthenticated input.
+    app.use(express.json({ inflate: false }));
+
     app.post('/postData', async (req, res) => {
         try {
-            const { data } = req.body;
+            const { data } = req.body ?? {};
             if (!data || !Array.isArray(data)) {
-                return res.status(400).json({ error: 'Invalid data format. "data" should be an array of hex strings.' });
+                res.status(400).json({ error: 'Invalid data format. "data" should be an array of hex strings.' });
+                return;
             }
             const result = await dataStream.postData(data);
             res.json({ result });

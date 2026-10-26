@@ -22,7 +22,10 @@ describe("EVMDataStreamDualMerkleNonZK occurrence selection", () => {
     const VALUE = "0x11";
     const OTHER = "0x12";
 
-    /** Rounds in publication order; entry i is round i, matching global_value.txt. */
+    /**
+     * Rounds in publication order, matching global_value.txt: entry i is round i + 1, since value-tree
+     * leaf 0 (round 0) is the contract's zero leaf.
+     */
     const entries: GlobalLeafEntry[] = [
         { root: "0xaa", timestamp: 1000, blockHash: "0x01" },
         { root: "0xbb", timestamp: 2000, blockHash: "0x02" },
@@ -30,19 +33,19 @@ describe("EVMDataStreamDualMerkleNonZK occurrence selection", () => {
     ];
 
     /**
-     * VALUE is published in rounds 0 and 2; OTHER only in round 1. Round 3 exists as an occurrence but
+     * VALUE is published in rounds 1 and 3; OTHER only in round 2. Round 4 exists as an occurrence but
      * is not anchored yet, so it must never be selected.
      */
     function fakePersistence(anchoredRounds: number): IDataStreamPersistence {
         const occurrences: { [leaf: string]: [number, number][] } = {
-            [keccakTreeHasher(BigInt(VALUE), 0n)]: [[0, 0], [2, 1], [3, 0]],
-            [keccakTreeHasher(BigInt(OTHER), 0n)]: [[1, 0]],
+            [keccakTreeHasher(BigInt(VALUE), 0n)]: [[1, 0], [3, 1], [4, 0]],
+            [keccakTreeHasher(BigInt(OTHER), 0n)]: [[2, 0]],
         };
         return {
             getIndexedLocalLeaf: async (leaf: string) => occurrences[leaf] ?? [],
             // Each round is a real (tiny) tree; only which round it is matters for selection.
             getLocalTree: async (globalTreeIndex: number) =>
-                localTreeOf(entries[globalTreeIndex]?.root ?? "0x0"),
+                localTreeOf(entries[globalTreeIndex - 1]?.root ?? "0x0"),
             getGlobalLeafEntries: async () => entries.slice(0, anchoredRounds),
         } as unknown as IDataStreamPersistence;
     }
@@ -71,9 +74,10 @@ describe("EVMDataStreamDualMerkleNonZK occurrence selection", () => {
             "test-stream", fakePersistence(anchoredRounds), "0xtree", {} as unknown as Signer,
         );
         (stream as any).globalLeafEntries = anchored;
-        // getGlobalTreeIndex() is this tree's length, i.e. the number of anchored rounds.
+        // getGlobalTreeIndex() is this tree's length: the zero leaf plus the anchored rounds.
         (stream as any).globalValueTree = createKeccakMerkelTreeSync(4, anchored.map(globalLeafOf));
-        // Dual leaf i is the value-tree root after round i; distinct per round is all this test needs.
+        // Dual leaf i is the value-tree root after round i (leaf 0 is the zero leaf); distinct per round is
+        // all this test needs.
         (stream as any).globalDualTree = createKeccakMerkelTreeSync(
             4, anchored.map((_, i) => toPaddedHex(BigInt(100 + i))));
         return stream;
@@ -83,14 +87,14 @@ describe("EVMDataStreamDualMerkleNonZK occurrence selection", () => {
         const stream = streamWith(3);
         expect(await stream.isProvable(VALUE)).to.equal(true);
         expect((await stream.getProof(VALUE)).timestamp).to.equal("1000");
-        expect((await stream.getProof(VALUE)).globalIndex).to.equal(0);
+        expect((await stream.getProof(VALUE)).globalIndex).to.equal(1);
     });
 
     it("selects the earliest publication at or after `from`", async () => {
         const stream = streamWith(3);
         // Between the two publications: the later one is the only match.
         expect((await stream.getProof(VALUE, 1001)).timestamp).to.equal("3000");
-        expect((await stream.getProof(VALUE, 1001)).globalIndex).to.equal(2);
+        expect((await stream.getProof(VALUE, 1001)).globalIndex).to.equal(3);
         // Exactly on a round is inclusive.
         expect((await stream.getProof(VALUE, 3000)).timestamp).to.equal("3000");
     });
@@ -102,7 +106,7 @@ describe("EVMDataStreamDualMerkleNonZK occurrence selection", () => {
     });
 
     it("ignores publications in rounds that are not anchored yet", async () => {
-        // Only rounds 0 and 1 are anchored, so the round-2 publication is invisible.
+        // Only rounds 1 and 2 are anchored, so the round-3 publication is invisible.
         const stream = streamWith(2);
         expect(await stream.isProvable(VALUE, 1001)).to.equal(false);
         expect((await stream.getProof(VALUE)).timestamp).to.equal("1000");

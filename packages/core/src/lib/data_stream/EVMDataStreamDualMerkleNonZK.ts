@@ -29,8 +29,8 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
     private globalDualTree: MerkleTree;
     private globalLeafTimestamps: Map<string, number>;
     private globalLeafBlockHashes: Map<string, string>;
-    // Same data as the two maps above, but positional: entry i is round i. Needed to answer "when was
-    // round i anchored" for a specific occurrence of a value.
+    // Same data as the two maps above, but positional: entry i is round i + 1 (round 0 is the zero leaf).
+    // Needed to answer "when was round i anchored" for a specific occurrence of a value.
     private globalLeafEntries: GlobalLeafEntry[];
     private depth: number;
     private signer: Signer;
@@ -46,7 +46,13 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
         processing_local_tree: -1,
         local_trees_to_process: []
     }
-    private postDataLock: Promise<void> = Promise.resolve();
+    // Serializes everything that touches the tree postData is filling: postData itself, closing it and
+    // reloading it. Without it a leaf could be appended to a tree that was already closed and read for its
+    // insert, so the file no longer matched the anchored root and every proof of that round failed.
+    private treeLock: Promise<void> = Promise.resolve();
+    // Global index of the tree postData is filling. Kept explicitly rather than derived from the anchored
+    // count plus the queue length, which is briefly one too high while a finished insert is being recorded.
+    private fillingTreeIndex: number = 0;
     // Failed inserts are retried from the publishing interval with exponential backoff instead of in a loop.
     private insertInFlight: boolean = false;
     private insertFailures: number = 0;
@@ -101,10 +107,11 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
         this.on_chain_publishing_state = await this.persistence.getOnChainPublishingState()
         this.globalValueTree = await this.persistence.getGlobalValueTree()
         this.globalDualTree = await this.persistence.getGlobalDualTree()
-        // The tree postData is filling sits after the anchored trees and the ones queued for publishing.
-        this.merkleTree = await this.persistence.getLocalTree(
-            this.getGlobalTreeIndex() + this.on_chain_publishing_state.local_trees_to_process.length
-        )
+        await this.withTreeLock(async () => {
+            // The tree postData is filling sits after the anchored trees and the ones queued for publishing.
+            this.fillingTreeIndex = this.getGlobalTreeIndex() + this.on_chain_publishing_state.local_trees_to_process.length
+            this.merkleTree = await this.persistence.getLocalTree(this.fillingTreeIndex)
+        })
         this.globalLeafTimestamps = await this.persistence.getGlobalLeafTimestamps()
         this.globalLeafBlockHashes = await this.persistence.getGlobalLeafBlockHashes()
         this.globalLeafEntries = await this.persistence.getGlobalLeafEntries()
@@ -237,10 +244,12 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
      * working even when the round data is missing, with the same 0 / "0x0" placeholders as before.
      */
     private async leafEntryFor(globalIndex: number, localTree: MerkleTree): Promise<GlobalLeafEntry> {
-        let entry = this.globalLeafEntries[globalIndex]
+        // Value-tree leaf 0 is the contract's zero leaf, so round i (local_tree_i, value/dual leaf i) is
+        // line i - 1 of global_value.txt.
+        let entry = this.globalLeafEntries[globalIndex - 1]
         if (!entry) {
             this.globalLeafEntries = await this.persistence.getGlobalLeafEntries()
-            entry = this.globalLeafEntries[globalIndex]
+            entry = this.globalLeafEntries[globalIndex - 1]
         }
         if (entry) return entry
         const rootKey = toPaddedHex(BigInt(localTree.root))
@@ -255,21 +264,33 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
         return (await this.selectOccurrence(value, from)) !== undefined
     }
 
-    private async closeLocalTree(force: boolean = false): Promise<void> {
-        if (force || this.merkleTree.elements.length >= this.max_local_tree_elements || (
-            (Date.now() - this.lastKnownTimestamp > this.publishing_interval_in_seconds * 1000)
-            && this.merkleTree.elements.length > 1
-            && this.on_chain_publishing_state.processing_local_tree == -1)
-        ) {
-            console.log("Closing local tree, elements length", this.merkleTree.elements.length)
-            this.merkleTree = await createKeccakMerkelTree(this.depth, [])
-            // The tree postData was filling: queued trees take the global indices right after the anchored ones.
-            this.on_chain_publishing_state.local_trees_to_process.push(
-                this.getGlobalTreeIndex() + this.on_chain_publishing_state.local_trees_to_process.length
-            )
-            this.lastKnownTimestamp = Date.now()
-            await this.persistence.setOnChainPublishingState(this.on_chain_publishing_state)
+    private async withTreeLock<T>(fn: () => Promise<T>): Promise<T> {
+        const previous = this.treeLock
+        let release!: () => void
+        this.treeLock = new Promise<void>((resolve) => { release = resolve })
+        await previous
+        try {
+            return await fn()
+        } finally {
+            release()
         }
+    }
+
+    private async closeLocalTree(force: boolean = false): Promise<void> {
+        await this.withTreeLock(async () => {
+            if (force || this.merkleTree.elements.length >= this.max_local_tree_elements || (
+                (Date.now() - this.lastKnownTimestamp > this.publishing_interval_in_seconds * 1000)
+                && this.merkleTree.elements.length > 1
+                && this.on_chain_publishing_state.processing_local_tree == -1)
+            ) {
+                console.log("Closing local tree, elements length", this.merkleTree.elements.length)
+                this.merkleTree = await createKeccakMerkelTree(this.depth, [])
+                this.on_chain_publishing_state.local_trees_to_process.push(this.fillingTreeIndex)
+                this.fillingTreeIndex++
+                this.lastKnownTimestamp = Date.now()
+                await this.persistence.setOnChainPublishingState(this.on_chain_publishing_state)
+            }
+        })
     }
 
     private async processGlobalTreeInsert(): Promise<void> {
@@ -353,27 +374,17 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
     }
 
     async postData(data: HexString[]): Promise<[number, number, string]> {
-        await this.postDataLock;
-        let releaseLock: () => void;
-        this.postDataLock = new Promise<void>((resolve) => {
-            releaseLock = resolve;
-        });
-        try {
+        return this.withTreeLock(async () => {
             var hashedData = data.map(d => keccakTreeHasher(d, 0n))
+            var treeIndex = this.fillingTreeIndex;
             var inserted_at = this.merkleTree.elements.length;
             for (const leaf of hashedData) {
-                await this.persistence.storeLocalTreeLeaf(
-                    this.getGlobalTreeIndex() + this.on_chain_publishing_state.local_trees_to_process.length,
-                    this.merkleTree.elements.length,
-                    leaf
-                )
+                await this.persistence.storeLocalTreeLeaf(treeIndex, this.merkleTree.elements.length, leaf)
                 this.merkleTree.insert(leaf)
             }
-            var signature = await signDataInsertRequestJWT(data, this.getGlobalTreeIndex(), inserted_at, this.signer)
-            return [this.getGlobalTreeIndex(), inserted_at, signature];
-        } finally {
-            releaseLock!();
-        }
+            var signature = await signDataInsertRequestJWT(data, treeIndex, inserted_at, this.signer)
+            return [treeIndex, inserted_at, signature] as [number, number, string];
+        })
     }
 
     async getLatestGlobalLeafProof(): Promise<DualLatestGlobalLeafProofResult> {
