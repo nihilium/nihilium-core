@@ -27,7 +27,10 @@ export default defineConfig({
         'punycode', 'string_decoder', 'timers', 'tty', 'vm', 'v8', 'inspector', 
         'perf_hooks', 'trace_events', 'async_hooks', 'child_process', 'cluster', 
         'dgram', 'dns', 'module', 'readline', 'repl', 'sys', 'wasi', 'webstreams',
-        'worker_threads', 'stream/promises'
+        'worker_threads', 'stream/promises',
+        // Left to the final bundle (client-sdk): the arkworks multi-thread glue spawns a worker via
+        // new URL(..., import.meta.url), which cannot be re-bundled once bundled here.
+        /^@nihilium\/groth16-ark(\/|$)/,
       ],
       output: {
         globals: {

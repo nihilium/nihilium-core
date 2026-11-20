@@ -96,6 +96,8 @@ export default defineConfig({
       // for, which is what package.json's dependencies must cover.
       external: (id) => {
         if (id.startsWith('.') || id.startsWith('/') || id.startsWith('\0')) return false;
+        // A declared runtime dependency, like in the browser build (see vite.config.mjs).
+        if (/^@nihilium\/groth16-ark(\/|$)/.test(id)) return true;
         if (id.startsWith('@nihilium/')) return false;
         if (INLINE.some((pkg) => id === pkg || id.startsWith(`${pkg}/`))) return false;
         return true;

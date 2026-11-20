@@ -37,9 +37,17 @@ module.exports = defineConfig({
     lib: {
         entry: 'src/index.browser.ts', // your main entry
         name: 'NoirLib',
-        fileName: (format) => `index.${format}.js`
+        fileName: (format) => `index.${format}.js`,
+        // ES only: package.json points at index.es.js, and UMD cannot carry the top-level await
+        // that the (lazily loaded) arkworks wasm chunk needs.
+        formats: ['es'],
       },
     target: 'esnext',
     outDir: 'dist/browser',
+    rollupOptions: {
+      // Left to the final bundle (client-sdk): the multi-thread glue's worker reference
+      // (new URL(..., import.meta.url)) cannot be re-bundled once bundled here.
+      external: [/^@nihilium\/groth16-ark(\/|$)/],
+    },
   },
 }); 

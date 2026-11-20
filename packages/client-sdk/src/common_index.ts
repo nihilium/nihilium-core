@@ -13,7 +13,8 @@
 import * as nhsdk from '@nihilium/core';
 export * from '@nihilium/core';
 import { getDatastreams, getProcessors, getProcessorEndpoint } from './lib/endpoint-selection';
-import { circomHashTie, circomOpeningProof } from '@nihilium/zkp-circuits';
+import { circomHashTie, circomOpeningProof, setDefaultProverBackend, getDefaultProverBackend } from '@nihilium/zkp-circuits';
+import type { ProverBackendName } from '@nihilium/zkp-circuits';
 export type SingleSealStoragePackage = nhsdk.types.SingleSealStoragePackage;
 export { getFullDatastreams, getFullProcessors } from './lib/endpoint-selection';
 export { getProcessorEndpoint, setApiEndpoint } from './lib/endpoint-selection';
@@ -116,6 +117,24 @@ export async function getDefaultUnsealingClient(
     return new nhsdk.DefaultUnsealingClient(seal, processors, dataStreams, { collection });
 }
 
+export type { ProverBackendName };
+
+/**
+ * Select the Groth16 prover for all circuits: 'arkworks' (default) or 'snarkjs'. arkworks runs
+ * multi-threaded on cross-origin isolated pages (COOP/COEP) and single-threaded otherwise; snarkjs
+ * is usually faster on a non-isolated page but uses several times the memory. Proof bytes and
+ * public signals are format-identical either way.
+ * Call before preload_circuits() so the chosen backend is the one warmed up.
+ */
+export function setProverBackend(name: ProverBackendName): void {
+    setDefaultProverBackend(name);
+}
+
+export function getProverBackend(): ProverBackendName {
+    return getDefaultProverBackend();
+}
+
+/** Fetches circuit artifacts and initializes the active prover backend (arkworks also parses the zkey here). */
 export async function preload_circuits() {
     await circomOpeningProof.init(true);
     await circomHashTie.init(true);

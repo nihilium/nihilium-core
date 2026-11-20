@@ -1,4 +1,4 @@
-import type { CircuitConfigCircom, CircuitWrapper, ProofOptions } from './types/circuit_wrapper';
+import type { CircuitConfigCircom, CircuitWrapper, ProofOptions, ProverBackendName } from './types/circuit_wrapper';
 export interface IPFSConfig {
     gateway: string;
     circuitName: string;
@@ -7,6 +7,9 @@ export interface IPFSConfig {
         'vkey.json': string;
         'zkey.zkey': string;
         'wasm.wasm': string;
+        'ark_prover.wasm'?: string;
+        'ark_prover_mt.wasm'?: string;
+        'arkkey.arkkey'?: string;
     };
 }
 export declare class WrappedCircomCircuit implements CircuitWrapper<any> {
@@ -15,6 +18,7 @@ export declare class WrappedCircomCircuit implements CircuitWrapper<any> {
     private zkey;
     private vkey;
     private snarkjs;
+    private backend;
     private signals;
     resolvedWasmPath: string;
     resolvedZkeyPath: string;
@@ -46,6 +50,15 @@ export declare class WrappedCircomCircuit implements CircuitWrapper<any> {
     private static resolveIPFSPath;
     get_id(): string;
     /**
+     * Prover backend this circuit proves with: its own `backend` setting, else the global default.
+     * A circuit without an arkworks prover wasm keeps proving with snarkjs under the arkworks default.
+     */
+    getBackendName(): ProverBackendName;
+    /** arkworks only: 'multi-thread' or 'single-thread' once initialized (see canUseArkThreads); else null. */
+    getArkThreading(): 'multi-thread' | 'single-thread' | null;
+    /** Switch this circuit's prover backend; takes effect on the next init()/generateProof(). */
+    setBackend(name: ProverBackendName): void;
+    /**
      * Initialize the circuit and resolve artifact URLs/paths.
      * For IPFS URLs, downloads files locally in Node.js or uses URLs directly in browser.
      * Example:
@@ -53,6 +66,11 @@ export declare class WrappedCircomCircuit implements CircuitWrapper<any> {
      *   zkeyPath: 'https://ipfs.io/ipfs/QmYyy...' (IPFS URL)
      *   vkeyPath: 'https://ipfs.io/ipfs/QmZzz...' (IPFS URL)
      */
+    /**
+     * Resolve one configured artifact: IPFS URLs are downloaded to the cache in Node (cached as
+     * `<prefix>_<cid>`) and kept as URLs in the browser; anything else goes through resolvePath.
+     */
+    private resolveArtifact;
     init(forceFetch?: boolean): Promise<void>;
     /**
      * Generate a zero-knowledge proof for the given inputs.
