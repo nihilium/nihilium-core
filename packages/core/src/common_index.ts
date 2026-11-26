@@ -21,6 +21,10 @@ export type { IDataStream, IDualDataStream, ProofResult, LatestGlobalLeafProofRe
 //import * as Persistence from './lib/persistence/DataStreamFilePersistence';
 //Network selection
 export {NETWORK_IDS, deployedProtocolContracts, toAddressMap} from './static_contracts';
+// Chain access: RPC_URL may hold a comma-separated endpoint list; the first carries all traffic and the
+// rest are rotating fallbacks. Used by the datastream and processor servers.
+export {FailoverJsonRpcProvider, createRpcProvider, parseRpcEndpoints} from './lib/rpc_provider';
+export type {RpcEndpointHealth, RpcProviderOptions} from './lib/rpc_provider';
 // High-level threshold clients — the public sealing/unsealing API. The low-level single-share
 // process classes are intentionally NOT exported; they are internal building blocks of these clients.
 export { NihiliumSealingClient, NihiliumSealingStatus } from './lib/client/sealing_client'

@@ -13,7 +13,11 @@ services:
       # Add your required environment variables here:
       # - PRIVATE_KEY=your_private_key
       # - CONTRACT_ADDRESS=datastream_contract_address
-      # - RPC_URL=your_rpc_url
+      # - RPC_URL=https://primary.example/rpc,https://backup1.example/rpc,https://backup2.example/rpc
+      #   Comma-separated: the first endpoint carries all traffic, the rest are
+      #   rotating fallbacks used while an earlier one errors out.
+      # - RPC_TIMEOUT_MS=15000
+      # - RPC_COOLDOWN_MS=30000
       # - CHAIN_ID=1337
     restart: unless-stopped
     healthcheck:

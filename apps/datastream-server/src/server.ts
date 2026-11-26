@@ -1,10 +1,10 @@
 import express from 'express';
 import cors from 'cors';
-import {  NETWORK_IDS, deployedProtocolContracts, DataStream, Persistence } from '@nihilium/core';
+import {  NETWORK_IDS, deployedProtocolContracts, DataStream, Persistence, createRpcProvider, parseRpcEndpoints } from '@nihilium/core';
 //import { Processor, deployedProtocolContracts, NETWORK_IDS, DataStream, Persistence } from '../../../packages/privacy-lib/src/index';
 // import { EVMDataStreamNonZK} from '@nihilium/core/src/lib/data_stream/EVMDataStreamNonZK';
 // import { DataStreamFilePersistence } from '@nihilium/core/src/lib/persistence/DataStreamFilePersistence';
-import { ethers, Signer, Network } from 'ethers';
+import { ethers } from 'ethers';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import 'dotenv/config'; 
@@ -40,7 +40,7 @@ async function main() {
         .option('rpc-url', {
             alias: 'rpc',
             type: 'string',
-            description: 'RPC URL for the Ethereum node',
+            description: 'RPC URL for the Ethereum node; a comma-separated list uses the first as primary and the rest as rotating fallbacks',
             required: !process.env.RPC_URL,
         })
         .option('port', {
@@ -82,7 +82,7 @@ async function main() {
 
     const privateKey = (argv.privateKey || envPrivateKey) as string;
     const contractAddress = (argv.contractAddress || envContractAddress) as string;
-    const rpcUrl = (argv.rpcUrl || process.env.RPC_URL) as string;
+    const rpcUrls = parseRpcEndpoints(argv.rpcUrl || process.env.RPC_URL);
     const chainId = (argv.chainId || process.env.CHAIN_ID || 1337) as number;
     const port = (argv.port || process.env.PORT || 3006) as number;
     const publishingInterval = argv.publishingInterval as number;
@@ -90,14 +90,20 @@ async function main() {
     const maxLocalTreeElements = argv.maxLocalTreeElements as number;
     const forcedPublicationInterval = argv.forcedPublicationInterval as number;
 
-    if (!privateKey || !contractAddress || !rpcUrl) {
+    if (!privateKey || !contractAddress || rpcUrls.length === 0) {
         throw new Error("Missing required configuration: private key, contract address, or RPC URL.");
     }
-    console.log(chainId, rpcUrl, contractAddress);
-    
-    // Create a custom network for any chain ID
-    const network = new Network('custom', chainId);
-    const provider = new ethers.JsonRpcProvider(rpcUrl, network);
+    console.log(chainId, rpcUrls.join(','), contractAddress);
+
+    // Primary endpoint carries all traffic, the rest are rotating fallbacks; see createRpcProvider.
+    const provider = createRpcProvider(rpcUrls, chainId);
+    // Check every endpoint up front: a fallback on the wrong network is worse than no fallback, and the
+    // static network the provider pins means ethers would never ask.
+    for (const endpoint of await provider.verifyEndpoints()) {
+        console.log(`RPC endpoint ${endpoint.host}: ` +
+            (endpoint.wrongChain ? 'WRONG CHAIN, will not be used'
+                : endpoint.healthy ? 'ok' : `unavailable (${endpoint.lastError})`));
+    }
     const wallet = new ethers.Wallet(privateKey, provider);
     
     const dataStreamContract = new ethers.Contract(
@@ -198,7 +204,19 @@ async function main() {
     });
 
     app.get('/health', (req, res) => {
-        res.json({ result: 'ok' });
+        // Hosts only: provider URLs carry API keys and this route is unauthenticated. The compose
+        // healthcheck spiders /address rather than /health, so this stays 200 even when every endpoint is
+        // cooling down — an RPC outage has to be visible in the body, not turned into a restart loop.
+        const endpoints = provider.getEndpointHealth();
+        res.json({
+            result: 'ok',
+            rpc: {
+                endpoints: endpoints.length,
+                healthy: endpoints.filter(e => e.healthy).length,
+                primaryHealthy: endpoints[0]?.healthy ?? false,
+                detail: endpoints,
+            },
+        });
     });
     
     app.listen(port, () => {
