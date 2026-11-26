@@ -5,8 +5,8 @@ Cargo.lock
 # Node
 node_modules/
 *.node
-index.d.ts
-index.js
+# index.js / index.d.ts (napi-generated loader + types) are committed, so packages that import
+# this one type-check without a Rust toolchain. `npm run build` regenerates them.
 *.tgz
 
 # IDE

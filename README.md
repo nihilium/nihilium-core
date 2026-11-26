@@ -182,7 +182,8 @@ Implemented by `createRpcProvider` / `FailoverJsonRpcProvider` in `packages/core
 ### Prerequisites
 
 - **Node.js** 18+
-- **Rust** (stable) — for building `dlog-solver-rs`
+- **Rust** (stable) — only to build the `dlog-solver-rs` native addon (needed by the processor at runtime, not by `build-lib`)
+- **wasm-pack** + **nightly Rust** (`rust-src`, `wasm32-unknown-unknown`) — only to rebuild `groth16-ark` after changing its Rust source
 - **Circomkit** / **snarkjs** — for compiling Circom circuits (optional, pre-compiled artifacts included)
 - **Nargo** / **Barretenberg (`bb`)** — only needed to recompile the legacy Noir circuits
 - **Docker** (optional) — for containerised deployment
@@ -193,12 +194,17 @@ Implemented by `createRpcProvider` / `FailoverJsonRpcProvider` in `packages/core
 # Install all workspace dependencies
 npm install
 
-# Build the Rust dlog-solver (requires Rust toolchain)
-cd packages/dlog-solver-rs && npm run build && cd ../..
-
-# Build all libraries (zkp-circuits → privacy-lib → client-sdk)
+# Build all libraries (zkp-circuits → core → client-sdk); stops at the first failing package
 npm run build-lib
+
+# Only for running the processor: build the Rust dlog-solver addon (requires Rust toolchain)
+cd packages/dlog-solver-rs && npm run build && cd ../..
 ```
+
+`build-lib` needs no Rust toolchain. The Rust-generated JavaScript it depends on is committed:
+
+- `packages/groth16-ark/pkg-web`, `pkg-web-mt` and `pkg-node` are the arkworks prover glue and wasm, exactly what npm publishes. The browser SDK bundles the glue but loads the prover wasm from IPFS, so the two must come from the same build. After changing the Rust source, run `npm run build -w @nihilium/groth16-ark` (wasm-pack, nightly for the multi-threaded build), re-pin with `packages/zkp-circuits/scripts/upload_to_pinata.js`, and commit the regenerated `pkg-*` directories. `publish-lib` refuses to publish if the built wasm differs from the pinned copies.
+- `packages/dlog-solver-rs/index.js` and `index.d.ts` are the napi-generated loader and types. The `.node` binary itself is not committed.
 
 ### Running Tests
 

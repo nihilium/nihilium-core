@@ -1,0 +1,21 @@
+{
+  "name": "groth16-ark",
+  "type": "module",
+  "collaborators": [
+    "Nihilium Team"
+  ],
+  "description": "arkworks Groth16 prover for snarkjs/circom artifacts (zkey + wtns), for wasm and native",
+  "version": "0.1.0",
+  "license": "MIT",
+  "files": [
+    "groth16_ark_bg.wasm",
+    "groth16_ark.js",
+    "groth16_ark.d.ts",
+    "LICENSE-ark-circom-MIT"
+  ],
+  "main": "groth16_ark.js",
+  "types": "groth16_ark.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

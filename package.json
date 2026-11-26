@@ -22,8 +22,8 @@
   "scripts": {
     "build": "npm run build --workspaces",
     "build-circuits": "npm run build -w @nihilium/zkp-circuits",
-    "build-lib": "npm run build -w @nihilium/zkp-circuits -w @nihilium/core -w @nihilium/client-sdk",
-    "build-registry": "npm run build -w @nihilium/zkp-circuits -w @nihilium/core -w @nihilium/registry",
+    "build-lib": "npm run build -w @nihilium/zkp-circuits && npm run build -w @nihilium/core && npm run build -w @nihilium/client-sdk",
+    "build-registry": "npm run build -w @nihilium/zkp-circuits && npm run build -w @nihilium/core && npm run build -w @nihilium/registry",
     "test": "npm run test --workspaces --if-present",
     "clean": "npm run clean --workspaces --if-present",
     "dev": "npm run dev --workspaces --if-present",
