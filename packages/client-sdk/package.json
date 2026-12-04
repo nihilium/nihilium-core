@@ -2,6 +2,7 @@
   "name": "@nihilium/client-sdk",
   "version": "1.0.1",
   "description": "Browser SDK for privacy-accounts, using privacy-lib.",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "dist/index.mjs",
   "module": "dist/index.mjs",
@@ -81,16 +82,16 @@
     "@zk-kit/utils": "^1.4.1",
     "@zkpassport/utils": "^0.37.5",
     "axios": "^1.9.0",
-    "circom_runtime": "0.1.28",
-    "circomlibjs": "^0.1.7",
     "ethers": "^6.14.0",
-    "ffjavascript": "^0.2.60",
-    "poseidon-lite": "^0.3.0",
-    "snarkjs": "^0.7.0"
+    "poseidon-lite": "^0.3.0"
   },
   "devDependencies": {
     "@nihilium/core": "*",
     "@nihilium/zkp-circuits": "*",
+    "circom_runtime": "0.1.28",
+    "circomlibjs": "^0.1.7",
+    "ffjavascript": "^0.2.60",
+    "snarkjs": "^0.7.0",
     "typescript": "^5.3.3"
   }
 }

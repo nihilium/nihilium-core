@@ -2,7 +2,10 @@ import * as fs from "fs";
 import * as path from "path";
 import { expect } from "chai";
 import { WrappedCircomCircuit } from "../src/circom-wrapper";
-import { setDefaultProverBackend, getDefaultProverBackend, loadSnarkjs } from "../src/provers";
+import { setDefaultProverBackend, getDefaultProverBackend } from "../src/provers";
+import { verifyGroth16 } from "../src/groth16/verify";
+import { WitnessCalculator } from "../src/witness/calculator";
+import { loadSnarkjs, snarkjsFullProve, snarkjsVerify, circomRuntimeWTNSBin } from "./helpers/snarkjs-oracle";
 import { artifacts, arkProverWasm, fixture, ARK_DIR, FIXTURE_DIR } from "../bench/common";
 
 // Needs the local circom build artifacts, @nihilium/groth16-ark built (npm run build -w @nihilium/groth16-ark;
@@ -10,43 +13,116 @@ import { artifacts, arkProverWasm, fixture, ARK_DIR, FIXTURE_DIR } from "../benc
 // and the fixtures from `npx ts-node bench/gen-fixtures.ts`.
 const ready = (c: string) => fs.existsSync(artifacts(c).zkey) && fs.existsSync(path.join(FIXTURE_DIR, `${c}.input.json`));
 
+const toHexSignals = (signals: string[]) => signals.map(s => "0x" + BigInt(s).toString(16).padStart(64, "0"));
+const bytes = (a: ArrayLike<number>) => Buffer.from(a);
+
+/** Normalise a witness attempt so two implementations can be deep-compared whether they pass or throw. */
+const settle = (p: Promise<Uint8Array>): Promise<{ ok: Buffer } | { err: string }> =>
+    p.then(v => ({ ok: bytes(v) }), (e: any) => ({ err: String(e && e.message || e).split("\n")[0] }));
+
+/** Deep-copy `input` with its first numeric leaf incremented, so a witness can't be replayed. */
+function bumpFirstScalar(input: any): any {
+    let done = false;
+    const walk = (o: any): any => {
+        if (done) return o;
+        if (Array.isArray(o)) return o.map(walk);
+        if (o && typeof o === "object") return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, walk(v)]));
+        if (typeof o === "string" && /^\d+$/.test(o)) { done = true; return (BigInt(o) + 1n).toString(); }
+        return o;
+    };
+    const out = walk(JSON.parse(JSON.stringify(input)));
+    if (!done) throw new Error("no numeric leaf found to perturb");
+    return out;
+}
+
+// arkworks is the only prover; snarkjs survives purely as the reference these tests diff against
+// (see test/helpers/snarkjs-oracle.ts). Every assertion here is "the in-repo replacement agrees
+// with the GPL reference implementation", which is what licenses the replacement to be trusted.
 describe("arkworks prover backend (drop-in for snarkjs)", function () {
     for (const circuit of ["hash_tie", "opening_proof"]) {
         describe(circuit, function () {
             const results: Record<string, any> = {};
-            const wrappers: Record<string, WrappedCircomCircuit> = {};
+            let wrapper: WrappedCircomCircuit;
+            let vkey: any;
+            let a: ReturnType<typeof artifacts>;
 
             before(async function () {
                 if (!ready(circuit)) this.skip();
-                const a = artifacts(circuit);
+                a = artifacts(circuit);
                 const { input } = fixture(circuit);
-                for (const backend of ["snarkjs", "arkworks"] as const) {
-                    wrappers[backend] = new WrappedCircomCircuit({ name: circuit, wasmPath: a.wasm, zkeyPath: a.zkey, vkeyPath: a.vkey, arkProverWasmPath: arkProverWasm.single, backend });
-                    await wrappers[backend].init();
-                    results[backend] = await wrappers[backend].generateProof({ input });
-                }
+                vkey = JSON.parse(fs.readFileSync(a.vkey, "utf8"));
+                wrapper = new WrappedCircomCircuit({ name: circuit, wasmPath: a.wasm, zkeyPath: a.zkey, vkeyPath: a.vkey, arkProverWasmPath: arkProverWasm.single, backend: "arkworks" });
+                await wrapper.init();
+                results.arkworks = await wrapper.generateProof({ input });
+                results.snarkjs = await snarkjsFullProve(input, a.wasm, a.zkey);
             });
 
-            it("arkworks proof verifies against the existing vkey", async function () {
+            it("arkworks proof verifies against the existing vkey (snarkjs oracle)", async function () {
                 const r = results.arkworks;
-                expect(await wrappers.snarkjs.verifyProof({ proof: r.rawProof, publicSignals: r.publicSignals })).to.equal(true);
+                const decimal = r.publicSignals.map(s => BigInt(s).toString());
+                expect(await snarkjsVerify(vkey, decimal, r.rawProof)).to.equal(true);
             });
 
-            it("rejects a tampered public signal", async function () {
+            it("rejects a tampered public signal (snarkjs oracle)", async function () {
                 const r = results.arkworks;
                 const bad = [...r.publicSignals];
                 bad[0] = "0x" + (BigInt(bad[0]) + 1n).toString(16).padStart(64, "0");
-                expect(await wrappers.snarkjs.verifyProof({ proof: r.rawProof, publicSignals: bad })).to.equal(false);
+                expect(await snarkjsVerify(vkey, bad.map(s => BigInt(s).toString()), r.rawProof)).to.equal(false);
+            });
+
+            it("the in-repo verifier agrees with snarkjs on valid, tampered and malformed proofs", async function () {
+                const r = results.arkworks;
+                const decimal = r.publicSignals.map(s => BigInt(s).toString());
+                expect(verifyGroth16(vkey, r.publicSignals, r.rawProof)).to.equal(await snarkjsVerify(vkey, decimal, r.rawProof));
+
+                const badSignal = [...r.publicSignals];
+                badSignal[0] = "0x" + (BigInt(badSignal[0]) + 1n).toString(16).padStart(64, "0");
+                expect(verifyGroth16(vkey, badSignal, r.rawProof)).to.equal(false);
+
+                const badProof = JSON.parse(JSON.stringify(r.rawProof));
+                badProof.pi_c[0] = ((BigInt(badProof.pi_c[0]) + 1n) % (2n ** 254n)).toString();
+                expect(verifyGroth16(vkey, r.publicSignals, badProof)).to.equal(await snarkjsVerify(vkey, decimal, badProof));
+
+                // hex scalars are what this codebase hands around; both encodings must agree
+                const hex = (v: any) => "0x" + BigInt(v).toString(16);
+                const hexProof = {
+                    ...r.rawProof,
+                    pi_a: r.rawProof.pi_a.map(hex),
+                    pi_b: r.rawProof.pi_b.map((row: any[]) => row.map(hex)),
+                    pi_c: r.rawProof.pi_c.map(hex),
+                };
+                expect(verifyGroth16(vkey, r.publicSignals, hexProof)).to.equal(true);
+                expect(await wrapper.verifyProof({ proof: hexProof, publicSignals: r.publicSignals })).to.equal(true);
             });
 
             it("public signals match snarkjs exactly", function () {
-                expect(results.arkworks.publicSignals).to.deep.equal(results.snarkjs.publicSignals);
+                expect(results.arkworks.publicSignals).to.deep.equal(toHexSignals(results.snarkjs.publicSignals));
+            });
+
+            it("the in-repo witness calculator reproduces circom_runtime's .wtns byte for byte", async function () {
+                const { input } = fixture(circuit);
+                const expected = await circomRuntimeWTNSBin(input, a.wasm);
+                const wc = await WitnessCalculator.instantiate(new Uint8Array(fs.readFileSync(a.wasm)));
+                expect(bytes(await wc.calculateWTNSBin(input))).to.deep.equal(bytes(expected));
+            });
+
+            it("a perturbed input agrees with circom_runtime and is not the fixture witness", async function () {
+                // HashTie has no assertion, so bumping pre_image yields a different valid witness;
+                // opening_proof does assert, so both sides must fail the same way. Either outcome is
+                // fine as long as the two implementations agree — and a success must not be the
+                // committed .wtns, which rules out replaying a stored blob.
+                const perturbed = bumpFirstScalar(fixture(circuit).input);
+                const wasm = new Uint8Array(fs.readFileSync(a.wasm));
+                const wc = await WitnessCalculator.instantiate(wasm);
+                const ours = await settle(wc.calculateWTNSBin(perturbed));
+                const theirs = await settle(circomRuntimeWTNSBin(perturbed, a.wasm));
+                expect(ours).to.deep.equal(theirs);
+                if (ours.ok) expect(ours.ok).to.not.deep.equal(bytes(fs.readFileSync(fixture(circuit).wtnsPath)));
             });
 
             it("with snarkjs's own r and s, arkworks reproduces the snarkjs proof exactly", async function () {
                 const nodeProver = path.join(ARK_DIR, "pkg-node", "groth16_ark.cjs");
                 if (!fs.existsSync(nodeProver)) this.skip();
-                const a = artifacts(circuit);
                 const { wtnsPath } = fixture(circuit);
                 // groth16.prove draws r, then s, via curve.Fr.random() on this shared curve instance
                 const snarkjs = await loadSnarkjs();
@@ -70,14 +146,14 @@ describe("arkworks prover backend (drop-in for snarkjs)", function () {
                 expect(actual).to.deep.equal(JSON.parse(JSON.stringify(expected)));
             });
 
-            it("generateProof() returns the same shape as the snarkjs backend", function () {
-                const s = results.snarkjs, k = results.arkworks;
-                expect(Object.keys(k).sort()).to.deep.equal(Object.keys(s).sort());
+            it("generateProof() returns the shape the snarkjs backend used to produce", function () {
+                const k = results.arkworks, s = results.snarkjs;
+                expect(Object.keys(k).sort()).to.deep.equal(["circomProof", "proof", "publicSignals", "rawProof"]);
                 expect(k.proof).to.be.instanceOf(Uint8Array);
                 expect(k.proof.length).to.equal(256);
-                expect(Object.keys(k.rawProof).sort()).to.deep.equal(Object.keys(s.rawProof).sort());
+                expect(Object.keys(k.rawProof).sort()).to.deep.equal(Object.keys(s.proof).sort());
                 expect(k.rawProof.pi_b.length).to.equal(3);
-                expect(Object.keys(k.circomProof).sort()).to.deep.equal(Object.keys(s.circomProof).sort());
+                expect(Object.keys(k.circomProof).sort()).to.deep.equal(Object.keys(k.rawProof).sort());
             });
         });
     }
@@ -124,30 +200,37 @@ describe("arkworks prover backend (drop-in for snarkjs)", function () {
         }
     });
 
-    it("defaults to arkworks; setDefaultProverBackend switches circuits without an explicit backend", async function () {
-        if (!ready("hash_tie")) this.skip();
-        if (process.env.NIHILIUM_PROVER === "snarkjs") this.skip();
+    it("arkworks is the default and the only backend", function () {
+        expect(getDefaultProverBackend()).to.equal("arkworks");
+        expect(() => setDefaultProverBackend("snarkjs" as any)).to.throw(/Unknown prover backend/);
+        expect(() => setDefaultProverBackend("groth16" as any)).to.throw(/Unknown prover backend/);
         const a = artifacts("hash_tie");
-        const before = getDefaultProverBackend();
-        try {
-            const w = new WrappedCircomCircuit({ name: "hash_tie", wasmPath: a.wasm, zkeyPath: a.zkey, vkeyPath: a.vkey, arkProverWasmPath: arkProverWasm.single });
-            expect(w.getBackendName()).to.equal("arkworks");
-            setDefaultProverBackend("snarkjs");
-            expect(w.getBackendName()).to.equal("snarkjs");
-            await w.init();
-            const r = await w.generateProof({ input: fixture("hash_tie").input });
-            expect(await w.verifyProof({ proof: r.rawProof, publicSignals: r.publicSignals })).to.equal(true);
-        } finally {
-            setDefaultProverBackend(before);
-        }
+        const w = new WrappedCircomCircuit({ name: "hash_tie", wasmPath: a.wasm, zkeyPath: a.zkey, vkeyPath: a.vkey, arkProverWasmPath: arkProverWasm.single });
+        expect(w.getBackendName()).to.equal("arkworks");
     });
 
-    it("circuits without an arkworks prover wasm fall back to snarkjs unless arkworks is explicit", function () {
+    it("a circuit with no arkworks prover wasm fails loudly instead of falling back to snarkjs", async function () {
         const a = artifacts("hash_tie");
         const w = new WrappedCircomCircuit({ name: "hash_tie", wasmPath: a.wasm, zkeyPath: a.zkey, vkeyPath: a.vkey });
-        expect(getDefaultProverBackend()).to.equal(process.env.NIHILIUM_PROVER === "snarkjs" ? "snarkjs" : "arkworks");
-        expect(w.getBackendName()).to.equal("snarkjs");
-        w.setBackend("arkworks");
         expect(w.getBackendName()).to.equal("arkworks");
+        const error = await w.init().then(() => null, (e: any) => String(e.message));
+        expect(error).to.match(/no prover wasm configured/);
+    });
+
+    it("nothing under src/ imports the GPL reference implementations", function () {
+        // The differential tests above are allowed to reach snarkjs; shipped code is not. This is the
+        // source-level half of scripts/check-licenses.mjs, which only sees the built bundle.
+        const srcDir = path.join(__dirname, "..", "src");
+        const banned = /\bfrom\s+["'](snarkjs|circom_runtime|ffjavascript)["']\s*;?\s*$|\brequire\(\s*["'](snarkjs|circom_runtime|ffjavascript)["']\s*\)/m;
+        const offenders: string[] = [];
+        const scan = (dir: string) => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, entry.name);
+                if (entry.isDirectory()) scan(p);
+                else if (/\.tsx?$/.test(entry.name) && banned.test(fs.readFileSync(p, "utf8"))) offenders.push(path.relative(srcDir, p));
+            }
+        };
+        scan(srcDir);
+        expect(offenders).to.deep.equal([]);
     });
 });

@@ -22,7 +22,6 @@ import {Processor} from "../src/lib/processor/processor";
 // import { assert } from "console";
 import { IDataStream, IDualDataStream } from "../src/lib/data_stream/types";
 //import { describe, it } from "mocha";
-import { buildEddsa } from "circomlibjs";
 //import { cryptoTools } from "@nihilium/zkp-circuits";
 //import { EVMDataStream } from "../src/lib/data_stream/EVMDataStream";
 import { EVMDataStreamDualMerkleNonZK } from "../src/lib/data_stream/EVMDataStreamDualMerkleNonZK";

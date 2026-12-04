@@ -77,7 +77,7 @@ export {
     cryptoTools,
     WrappedCircomCircuit,
     IPFSConfig,
-    // Groth16 prover selection (snarkjs default, arkworks experimental)
+    // Groth16 prover selection (arkworks is the only backend)
     setDefaultProverBackend,
     getDefaultProverBackend,
     ProverBackendName,

@@ -3,7 +3,8 @@
  * Self-contained assets via URL resolution (Vite/rollup friendly, Node+browser)
  */
 import { detectEnvironment, resolvePath, loadVKey, loadAsArrayBuffer } from './wasm-loader';
-import { createBackend, getDefaultProverBackend, loadSnarkjs } from './provers';
+import { createBackend, getDefaultProverBackend } from './provers';
+import { verifyGroth16 } from './groth16/verify';
 // Node.js specific imports - only available in Node.js environment
 let fs, path, https, http, URL;
 if (typeof window === 'undefined') {
@@ -19,7 +20,6 @@ export class WrappedCircomCircuit {
         this.wasmModule = null;
         this.zkey = null;
         this.vkey = null;
-        this.snarkjs = null;
         this.backend = null;
         this.signals = { inputs: [], outputs: [] };
         this.resolvedWasmPath = '';
@@ -127,13 +127,11 @@ export class WrappedCircomCircuit {
     }
     /**
      * Prover backend this circuit proves with: its own `backend` setting, else the global default.
-     * A circuit without an arkworks prover wasm keeps proving with snarkjs under the arkworks default.
+     * arkworks is the only backend (see provers/index.ts); a circuit without `arkProverWasmPath`
+     * cannot prove and fails at init with the arkworks backend's own error.
      */
     getBackendName() {
-        if (this.config.backend)
-            return this.config.backend;
-        const fallback = getDefaultProverBackend();
-        return fallback === 'arkworks' && !this.config.arkProverWasmPath ? 'snarkjs' : fallback;
+        return this.config.backend ?? getDefaultProverBackend();
     }
     /** arkworks only: 'multi-thread' or 'single-thread' once initialized (see canUseArkThreads); else null. */
     getArkThreading() {
@@ -178,16 +176,12 @@ export class WrappedCircomCircuit {
         if (this.config.vkeyPath && this.vkey == null) {
             this.vkey = await loadVKey(this.resolvedVkeyPath, this.environment);
         }
-        // snarkjs is always loaded: verifyProof() uses it regardless of the prover backend.
-        if (!this.snarkjs) {
-            this.snarkjs = await loadSnarkjs();
-        }
         const backendName = this.getBackendName();
         if (!this.backend || this.backend.name !== backendName) {
             this.backend = createBackend(backendName);
         }
-        // arkworks fetches its prover wasm and parses the proving key here (once); snarkjs only
-        // records the paths. The arkworks files are resolved lazily, so only what is used is fetched.
+        // The arkworks backend fetches its prover wasm and parses the proving key here (once). Those
+        // files are resolved lazily, so only what the chosen threading actually needs is downloaded.
         const prefixes = new Map([
             [this.config.arkProverWasmPath, 'ark_prover'],
             [this.config.arkProverWasmMtPath, 'ark_prover_mt'],
@@ -201,7 +195,7 @@ export class WrappedCircomCircuit {
             arkKey: this.config.arkKeyPath,
             resolve: p => this.resolveArtifact(p, prefixes.get(p) ?? 'file'),
         });
-        if (forceFetch && backendName === 'snarkjs') {
+        if (forceFetch) {
             await Promise.all([
                 loadAsArrayBuffer(this.resolvedWasmPath),
                 loadAsArrayBuffer(this.resolvedZkeyPath),
@@ -214,7 +208,7 @@ export class WrappedCircomCircuit {
      * Use encodeProofForContract() to convert the proof to bytes for smart contract verification.
      */
     async generateProof(options) {
-        if (!this.resolvedWasmPath || !this.resolvedZkeyPath || !this.snarkjs) {
+        if (!this.resolvedWasmPath || !this.resolvedZkeyPath) {
             throw new Error('Circuit not initialized. Call init() first.');
         }
         const { input } = options;
@@ -252,8 +246,6 @@ export class WrappedCircomCircuit {
       curve: "bn128",
     }
         */
-        var reseult = await this.verifyProof({ proof: result.proof, publicSignals: result.publicSignals.map(signal => "0x" + BigInt(signal).toString(16).padStart(64, '0')) });
-        var solidityCallData = await this.snarkjs.groth16.exportSolidityCallData(result.proof, result.publicSignals);
         return {
             rawProof: result.proof,
             proof: this.encodeProofForContract(result.proof),
@@ -290,39 +282,11 @@ export class WrappedCircomCircuit {
      *                Can accept either hex-formatted or decimal string format
      */
     async verifyProof(zkProof) {
-        if (!this.vkey || !this.snarkjs) {
+        if (!this.vkey) {
             throw new Error('Circuit not initialized or verification key not loaded. Call init() first.');
         }
-        let { proof, publicSignals } = zkProof;
-        // Convert hex proof back to decimal strings for snarkjs
-        if (proof.pi_a && typeof proof.pi_a[0] === 'string' && proof.pi_a[0].startsWith('0x')) {
-            proof = this.hexProofToDecimal(proof);
-        }
-        // Convert hex publicSignals back to decimal strings for snarkjs
-        const decimalSignals = publicSignals.map(signal => {
-            if (typeof signal === 'string' && signal.startsWith('0x')) {
-                return BigInt(signal).toString();
-            }
-            return signal;
-        });
-        return await this.snarkjs.groth16.verify(this.vkey, decimalSignals, proof);
-    }
-    /**
-     * Convert hex-formatted proof back to decimal strings for snarkjs.
-     */
-    hexProofToDecimal(hexProof) {
-        const toDecimal = (value) => typeof value === 'string' && value.startsWith('0x') ? BigInt(value).toString() : value;
-        return {
-            pi_a: [toDecimal(hexProof.pi_a[0]), toDecimal(hexProof.pi_a[1]), hexProof.pi_a[2]],
-            pi_b: [
-                [toDecimal(hexProof.pi_b[0][0]), toDecimal(hexProof.pi_b[0][1])],
-                [toDecimal(hexProof.pi_b[1][0]), toDecimal(hexProof.pi_b[1][1])],
-                hexProof.pi_b[2]
-            ],
-            pi_c: [toDecimal(hexProof.pi_c[0]), toDecimal(hexProof.pi_c[1]), hexProof.pi_c[2]],
-            protocol: hexProof.protocol,
-            curve: hexProof.curve
-        };
+        // verifyGroth16 normalizes hex and decimal scalars itself, so no pre-conversion is needed.
+        return verifyGroth16(this.vkey, zkProof.publicSignals, zkProof.proof);
     }
     /**
      * Encode proof for smart contract verification.

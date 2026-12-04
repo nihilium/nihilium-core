@@ -17,7 +17,6 @@ export declare class WrappedCircomCircuit implements CircuitWrapper<any> {
     private wasmModule;
     private zkey;
     private vkey;
-    private snarkjs;
     private backend;
     private signals;
     resolvedWasmPath: string;
@@ -51,7 +50,8 @@ export declare class WrappedCircomCircuit implements CircuitWrapper<any> {
     get_id(): string;
     /**
      * Prover backend this circuit proves with: its own `backend` setting, else the global default.
-     * A circuit without an arkworks prover wasm keeps proving with snarkjs under the arkworks default.
+     * arkworks is the only backend (see provers/index.ts); a circuit without `arkProverWasmPath`
+     * cannot prove and fails at init with the arkworks backend's own error.
      */
     getBackendName(): ProverBackendName;
     /** arkworks only: 'multi-thread' or 'single-thread' once initialized (see canUseArkThreads); else null. */
@@ -99,10 +99,6 @@ export declare class WrappedCircomCircuit implements CircuitWrapper<any> {
         proof: any;
         publicSignals: string[];
     }): Promise<boolean>;
-    /**
-     * Convert hex-formatted proof back to decimal strings for snarkjs.
-     */
-    private hexProofToDecimal;
     /**
      * Encode proof for smart contract verification.
      * Converts the snarkjs proof object into a single Uint8Array matching the format expected by

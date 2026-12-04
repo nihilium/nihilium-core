@@ -6,9 +6,8 @@
  * for Node) re-export it and add only what actually differs.
  *
  * Nothing here branches on the runtime, and nothing here should. What differs between the two
- * builds is *resolution*, not source: the browser build resolves `@nihilium/core` and `snarkjs` to
- * their browser entries, the Node build to their node entries. See vite.config.mjs and
- * vite.config.node.mjs.
+ * builds is *resolution*, not source: the browser build resolves `@nihilium/core` to its browser
+ * entry, the Node build to its node entry. See vite.config.mjs and vite.config.node.mjs.
  */
 import * as nhsdk from '@nihilium/core';
 export * from '@nihilium/core';
@@ -120,11 +119,11 @@ export async function getDefaultUnsealingClient(
 export type { ProverBackendName };
 
 /**
- * Select the Groth16 prover for all circuits: 'arkworks' (default) or 'snarkjs'. arkworks runs
- * multi-threaded on cross-origin isolated pages (COOP/COEP) and single-threaded otherwise; snarkjs
- * is usually faster on a non-isolated page but uses several times the memory. Proof bytes and
- * public signals are format-identical either way.
- * Call before preload_circuits() so the chosen backend is the one warmed up.
+ * Select the Groth16 prover for all circuits. arkworks is the only one and the default: it runs
+ * multi-threaded on cross-origin isolated pages (COOP/COEP) and single-threaded otherwise.
+ *
+ * Kept for source compatibility — the snarkjs backend this used to switch to has been removed, so
+ * anything other than 'arkworks' throws rather than being silently ignored.
  */
 export function setProverBackend(name: ProverBackendName): void {
     setDefaultProverBackend(name);

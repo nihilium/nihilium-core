@@ -9,14 +9,8 @@
 //     //return blake512;
 //     return createHash("blake2b512");
 // }
-import * as ff from "ffjavascript";
 import { argon2d } from '@noble/hashes/argon2';
-//const ff = require("ffjavascript");
-
-const stringifyBigInts: (obj: object) => any = ff.utils.stringifyBigInts;
-const unstringifyBigInts: (obj: object) => any = ff.utils.unstringifyBigInts;
-
-import { Scalar } from "ffjavascript";
+import { fromRprLE, leBuff2int, shr, stringifyBigInts, unstringifyBigInts } from "./scalar";
 import { babyJubNoble as CURVE, PrivKey, PubKey, Keypair, babyJub } from "./types";
 import { BabyJubAffinePoint, BabyJubExtPoint, SNARK_FIELD_SIZE } from "./types";
 
@@ -135,13 +129,12 @@ function stringToCurve(mimc: any, string: string) {
 // Taken from https://github.com/iden3/circomlibjs/blob/main/src/eddsa.js
 function prv2pub(prv: Buffer) {
     const sBuff = pruneBuffer(createNobleBlakeHash(prv));
-    let s = Scalar.fromRprLE(sBuff, 0, 32);
+    let s = fromRprLE(sBuff, 0, 32);
     //const base8 = babyJub.BASE.multiply(8n);
     // var result = bigInt2Buffer(toBigIntArray(babyJub.BASE.add(babyJub.BASE))[0])
     // const thebase = toBigIntArray(babyJub.BASE)
     // const base_xy = toBigIntArray(base8);
-    // const scalr= Scalar.shr(s, 3)
-    const A = babyJub.BASE.multiply(BigInt(Scalar.shr(s, 3)));
+    const A = babyJub.BASE.multiply(shr(s, 3));
     //const A_xy = bigInt2Buffer(toBigIntArray(A)[0]);
     return A;
 }
@@ -150,9 +143,14 @@ function prv2pub(prv: Buffer) {
 
 
 
-function ffEncodedToBigInt(babyJub: any, encoded: bigint): any {
-    var asfs = babyJub.F.fromObject(encoded)
-    return babyJub.F.e(ff.utils.leBuff2int(asfs));
+/**
+ * `encoded` is already a base-field element, so this is a reduction into the field. It used to run
+ * through a circomlibjs-style `F.fromObject` / `F.e` round-trip, which is the identity on any value
+ * already in `[0, p)`.
+ */
+function ffEncodedToBigInt(_curve: unknown, encoded: bigint): bigint {
+    const reduced = BigInt(encoded) % SNARK_FIELD_SIZE;
+    return reduced < 0n ? reduced + SNARK_FIELD_SIZE : reduced;
 }
 
 /**
@@ -164,8 +162,8 @@ function formatPrivKeyForBabyJub(privKey: bigint) {
     const sBuff = pruneBuffer(
         createNobleBlakeHash(bigInt2Buffer(privKey)).slice(0, 32),
     );
-    const s = ff.utils.leBuff2int(sBuff);
-    return ff.Scalar.shr(s, 3);
+    const s = leBuff2int(sBuff);
+    return shr(s, 3);
 }
 /**
  * Function to use when you have just the scalar value of the private key

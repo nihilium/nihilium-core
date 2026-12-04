@@ -1,5 +1,4 @@
 import { ProcessorEndpoint, ClientProcessorSealingPhase, SecretThrowawayPackage, PROTOCOL_PROCESSOR_PATHS, RevealConditions, SingleSealRequestResponse, SingleSealRequest, RevealConditionRequest, SingleSealStoragePackage, RevealCondition, SingleUnsealRequest } from "../../types/protocol/common";
-import { buildPoseidon, buildBabyjub, buildEddsa } from "circomlibjs";
 import { IClientSingleShareSealingProcess } from "../../types/protocol/common";
 // import { BigNumber } from "ethers";
 import { circomOpeningProof, cryptoTools } from "@nihilium/zkp-circuits";

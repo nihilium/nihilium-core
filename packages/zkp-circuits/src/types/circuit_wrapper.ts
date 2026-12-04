@@ -5,7 +5,12 @@ export interface CircuitConfig {
   environment: 'node' | 'browser';
 }
 
-export type ProverBackendName = 'snarkjs' | 'arkworks';
+/**
+ * Only arkworks. The snarkjs backend was removed because snarkjs is GPL-3.0 and this package is
+ * bundled into the published browser SDK; snarkjs is now a dev-only oracle for differential tests.
+ * The union is kept (rather than dropping the setting entirely) so existing call sites keep compiling.
+ */
+export type ProverBackendName = 'arkworks';
 
 export interface CircuitConfigCircom {
   name: string;
@@ -14,7 +19,7 @@ export interface CircuitConfigCircom {
   wasmPath: string;
   zkeyPath: string;
   vkeyPath?: string;
-  /** arkworks backend: prover wasm, single-threaded build (required for backend 'arkworks') */
+  /** arkworks backend: prover wasm, single-threaded build */
   arkProverWasmPath?: string;
   /** arkworks backend: prover wasm, multi-threaded build (used on cross-origin isolated pages) */
   arkProverWasmMtPath?: string;

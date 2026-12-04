@@ -1,4 +1,5 @@
 import { detectEnvironment, loadAsArrayBuffer } from '../wasm-loader';
+import { WitnessCalculator } from '../witness/calculator';
 /**
  * Multi-threaded arkworks shares one wasm memory between Web Workers, which needs
  * SharedArrayBuffer, which browsers only expose on cross-origin isolated pages
@@ -39,9 +40,10 @@ async function loadArkModule(threading, proverWasm) {
     return modules.get(threading);
 }
 /**
- * arkworks Groth16 (wasm) over the same circuit artifacts snarkjs uses. The witness still comes
- * from the circom `.wasm` via circom_runtime (what snarkjs runs internally), so both backends prove
- * the identical witness. The proving key is parsed once and kept inside the wasm `ArkProver`.
+ * arkworks Groth16 (wasm) over the existing circom circuit artifacts. The witness comes from the
+ * circom `.wasm` through the in-repo `WitnessCalculator`, which reproduces the `.wtns` bytes
+ * circom_runtime produced byte for byte, so proofs still verify against the unchanged zkey and the
+ * already-deployed verifiers. The proving key is parsed once and kept inside the wasm `ArkProver`.
  *
  * Threading is chosen at init: multi-thread on a cross-origin isolated page when the MT prover
  * wasm is configured, else single-thread. The multi-threaded path loads the compressed arkworks
@@ -82,13 +84,11 @@ export class ArkworksBackend {
                 throw e;
             }));
         }
-        const [prover, wasmBytes, runtime] = await Promise.all([
+        const [prover, wasmBytes] = await Promise.all([
             provers.get(cacheKey),
             loadAsArrayBuffer(a.wasm),
-            import('circom_runtime'),
         ]);
-        const builder = runtime.WitnessCalculatorBuilder ?? runtime.default?.WitnessCalculatorBuilder;
-        this.witnessCalculator = await builder(new Uint8Array(wasmBytes));
+        this.witnessCalculator = await WitnessCalculator.instantiate(new Uint8Array(wasmBytes));
         this.prover = prover;
         this.threading = threading;
     }

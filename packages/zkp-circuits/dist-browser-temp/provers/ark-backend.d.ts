@@ -7,9 +7,10 @@ export type ArkThreading = 'multi-thread' | 'single-thread';
  */
 export declare function canUseArkThreads(): boolean;
 /**
- * arkworks Groth16 (wasm) over the same circuit artifacts snarkjs uses. The witness still comes
- * from the circom `.wasm` via circom_runtime (what snarkjs runs internally), so both backends prove
- * the identical witness. The proving key is parsed once and kept inside the wasm `ArkProver`.
+ * arkworks Groth16 (wasm) over the existing circom circuit artifacts. The witness comes from the
+ * circom `.wasm` through the in-repo `WitnessCalculator`, which reproduces the `.wtns` bytes
+ * circom_runtime produced byte for byte, so proofs still verify against the unchanged zkey and the
+ * already-deployed verifiers. The proving key is parsed once and kept inside the wasm `ArkProver`.
  *
  * Threading is chosen at init: multi-thread on a cross-origin isolated page when the MT prover
  * wasm is configured, else single-thread. The multi-threaded path loads the compressed arkworks
