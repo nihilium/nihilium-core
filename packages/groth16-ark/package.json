@@ -1,0 +1,49 @@
+{
+  "name": "@nihilium/groth16-ark",
+  "version": "0.1.0",
+  "description": "arkworks Groth16 prover (wasm) for the existing snarkjs/circom zkey + witness artifacts. pkg-web / pkg-web-mt are glue only: init() them with the prover wasm bytes (served from IPFS); pkg-node self-loads (benchmarks/tests).",
+  "type": "module",
+  "types": "./pkg-web/groth16_ark.d.ts",
+  "exports": {
+    ".": {
+      "types": "./pkg-web/groth16_ark.d.ts",
+      "default": "./pkg-web/groth16_ark.js"
+    },
+    "./mt": {
+      "types": "./pkg-web-mt/groth16_ark.d.ts",
+      "default": "./pkg-web-mt/groth16_ark.js"
+    },
+    "./node": {
+      "types": "./pkg-node/groth16_ark.d.ts",
+      "default": "./pkg-node/groth16_ark.cjs"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "mt": [
+        "pkg-web-mt/groth16_ark.d.ts"
+      ],
+      "node": [
+        "pkg-node/groth16_ark.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "pkg-web",
+    "pkg-web-mt",
+    "pkg-node",
+    "LICENSE-ark-circom-MIT"
+  ],
+  "scripts": {
+    "build": "npm run build:web && npm run build:web-mt && npm run build:node",
+    "build:web": "wasm-pack build --release --target web --out-dir pkg-web --no-pack && rm -f pkg-web/.gitignore",
+    "build:web-mt": "./scripts/build-web-mt.sh && rm -f pkg-web-mt/.gitignore",
+    "build:node": "wasm-pack build --release --target nodejs --out-dir pkg-node --no-pack --features fixed-randomness && mv pkg-node/groth16_ark.js pkg-node/groth16_ark.cjs && rm -f pkg-node/.gitignore",
+    "build:native": "cargo build --release --features native --bin bench",
+    "build:native-mt": "CARGO_TARGET_DIR=target/par cargo build --release --features native,parallel --bin bench",
+    "release": "node scripts/publish.mjs",
+    "test": "cargo test --release"
+  },
+  "author": "Nihilium Team",
+  "license": "MIT"
+}

@@ -1,7 +1,8 @@
-# Use Node.js 20 LTS with newer glibc for linux-x64-gnu native modules.
-# Node 20 exposes the global Web Crypto API (globalThis.crypto), which jose 6.x
-# requires; Node 18 does not and is EOL.
-FROM node:20-bookworm-slim
+# Use Node.js 24 LTS with newer glibc for linux-x64-gnu native modules.
+# Node >= 24.22.1 is required: it fixes the bundled Brotli decoder (CVE-2026-111497,
+# "node2shell"). Node 20 is EOL and unpatched. Node 24 also exposes the global Web
+# Crypto API (globalThis.crypto), which jose 6.x requires.
+FROM node:24-bookworm-slim
 
 # Set working directory
 WORKDIR /app

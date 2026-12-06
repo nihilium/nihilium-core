@@ -20,7 +20,8 @@ export class UnsealConditionCollection {
     public starting_node: CollectionNode|undefined = undefined;
     public proofLibrary: ProofLibraryType;
     public moduleLibrary: ModuleLibraryType;
-    public forks: {[key: string]: string[]} = {};//NodeID -> ForkedNodeIDs
+    public forks: {[key: string]: string[]} = {};//ForkID -> Name
+    public named_forks: {[key: string]: number} = {};//ForkName -> ForkID
     public fork_list: string[] = [];
     private node_to_fork_map: {[key: string]: string} = {};
     private index_counter = 0;
@@ -351,6 +352,24 @@ It then returns the list
         });
     }
 
+    set_named_fork(fork_id: number, fork_name: string): void {
+        this.named_forks[fork_name] = fork_id;
+        this.changed_callback({
+            action: ChangedType.added,
+            named_forks: {[fork_name]: fork_id},
+        });
+    }
+    get_named_fork(fork_name: string): number {
+        return this.named_forks[fork_name];
+    }
+    all_forks_named(): boolean {
+        return Object.keys(this.named_forks).length > 0;
+    }
+    all_named_forks(): string[] {
+        return Object.keys(this.named_forks);
+    }
+  
+
     export_to_json(): any {
         return {
             name: this.name,
@@ -364,6 +383,7 @@ It then returns the list
             node_to_fork_map: this.node_to_fork_map,
             index_counter: this.index_counter,
             comments: this.comments,
+            named_forks: this.named_forks,
         };
     }
 
@@ -371,7 +391,7 @@ It then returns the list
         
         this.name = data.name;
         this.description = data.description;
-        
+        this.named_forks = data.named_forks || {};
         for(var node of data.nodes) {
             this.nodes[node.node_id] = import_collectionnode_from_json(node, this.moduleLibrary, this.proofLibrary);
         }
@@ -386,6 +406,7 @@ It then returns the list
             var t_ds = new CollectionDataStream(data_stream.datastream_id, from_node, data_stream.field_name);
             this.data_streams.push(t_ds);
         }
+        this.named_forks = data.named_forks || {};
         this.forks = data.forks;
         this.fork_list = data.fork_list;
         this.node_to_fork_map = data.node_to_fork_map;
@@ -458,7 +479,9 @@ It then returns the list
         
     }
     createTemplate(address_map: AddressMap): UnsealConditionTemplate {
-        
+        if(this.fork_list.length > 1 && !this.all_forks_named()) {
+            throw new Error("All forks must be named, format is named_forks: {[fork_name: fork_nr]}");
+        }
         var compiled_modules: CompiledModule[][] = [];
         var user_inputs: RequiredUserInput[][] = [];
         var data_stream_inputs: DataStreamInput[][] = [];
@@ -474,6 +497,7 @@ It then returns the list
         }
       
         var toReturn = new UnsealConditionTemplate(this.name, this.description, this.proofLibrary, this.moduleLibrary, {
+            named_forks: this.named_forks,
             compiled_modules: compiled_modules,
             user_inputs: user_inputs,
             data_stream_inputs: data_stream_inputs,
@@ -483,6 +507,50 @@ It then returns the list
            return toReturn;
     }
     
+    private resolveCollectionInputMapping(
+        node: CollectionNode,
+        input_key: string,
+        edges_to_node: CollectionEdge[],
+        compiled_modules: CompiledModule[],
+        options: {
+            required: boolean,
+            accepted_edge_types?: CollectionEdgeInput[],
+        }
+    ): {
+        output_proof_index: number;
+        output_signal_indexes: number[];
+    } | undefined {
+        var found_edge: CollectionEdge | undefined = undefined;
+        for(var edge of edges_to_node) {
+            if(edge.mapping[1] !== input_key) {
+                continue;
+            }
+            if(options.accepted_edge_types !== undefined &&
+                !options.accepted_edge_types.includes(edge.input_type)) {
+                continue;
+            }
+            found_edge = edge;
+            break;
+        }
+        if(!found_edge) {
+            if(options.required) {
+                throw new Error("Failed to compile module " + node.module.name + ": Input key not found for input " + input_key);
+            }
+            return undefined;
+        }
+        var compiled_from_node = compiled_modules.find(module => module.module_id === found_edge?.from?.node_id);
+        if(compiled_from_node === undefined) {
+            throw new Error("Failed to compile module " + node.module.name + ": From node not found for input " + input_key);
+        }
+        if(compiled_from_node.outputs[found_edge.mapping[0]] === undefined) {
+            throw new Error("Failed to compile module " + node.module.name + ": Output not found for input " + input_key);
+        }
+        return {
+            output_proof_index: compiled_from_node.outputs[found_edge.mapping[0]].output_proof_index,
+            output_signal_indexes: compiled_from_node.outputs[found_edge.mapping[0]].output_signal_index,
+        };
+    }
+
     createTemplatePerFork(address_map: AddressMap, sorted_nodes: string[], forking:string[]): {
         compiled_modules: CompiledModule[], user_inputs: RequiredUserInput[], data_stream_inputs: DataStreamInput[]} {
 
@@ -505,33 +573,19 @@ It then returns the list
             for(var input_key of Object.keys(node.module.getUserInputs())) {
                 var input = node.module.getUserInputs()[input_key];
                 if(input.user_input){
-                    //We don't need to do anything here
-                    //Will be handled by the module compile function
-                   
+                    var mapped = this.resolveCollectionInputMapping(
+                        node, input_key, edges_to_node, compiled_modules,
+                        { required: false, accepted_edge_types: [CollectionEdgeInput.signal_pass] }
+                    );
+                    if(mapped) {
+                        input_mapping[input_key] = mapped;
+                    }
                 }else {
-                    var found_edge: CollectionEdge | undefined = undefined;
-                    for(var edge of edges_to_node) {
-                        if(edge.mapping[1] === input_key) {
-                            found_edge = edge;
-                            break;
-                        }
-                    }
-                    if(!found_edge) {
-                        throw new Error("Failed to compile module " + node.module.name + ": Input key not found for input " + input_key);
-                    }
-                    var compiled_from_node = compiled_modules.find(module => module.module_id === found_edge?.from?.node_id);
-                    if(compiled_from_node === undefined) {
-                        throw new Error("Failed to compile module " + node.module.name + ": From node not found for input " + input_key);
-                    }
-                    if(compiled_from_node.outputs[found_edge?.mapping[0]] === undefined) {
-                        throw new Error("Failed to compile module " + node.module.name + ": Output not found for input " + input_key);
-                    }
-                    input_mapping[input_key] = {
-                        output_proof_index: compiled_from_node.outputs[found_edge?.mapping[0]].output_proof_index,
-                        output_signal_indexes: compiled_from_node.outputs[found_edge?.mapping[0]].output_signal_index,
-                    };
-
-
+                    var mapped = this.resolveCollectionInputMapping(
+                        node, input_key, edges_to_node, compiled_modules,
+                        { required: true }
+                    );
+                    input_mapping[input_key] = mapped!;
                 }
             }
             var depth = compiled_modules.length == 0 ? 0 : compiled_modules[compiled_modules.length - 1].new_depth;

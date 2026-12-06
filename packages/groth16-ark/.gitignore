@@ -1,0 +1,6 @@
+# pkg-web/, pkg-web-mt/ and pkg-node/ are committed on purpose: they are what npm publishes, the
+# browser wasm must match the copies pinned on IPFS, and building them needs wasm-pack + nightly.
+# Rebuild only when the Rust source changes (npm run build -w @nihilium/groth16-ark), then re-pin.
+!pkg-web/groth16_ark_bg.wasm
+!pkg-web-mt/groth16_ark_bg.wasm
+!pkg-node/groth16_ark_bg.wasm

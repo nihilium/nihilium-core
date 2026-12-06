@@ -23,7 +23,7 @@ docker run -p 3006:3006 \
   -e PRIVATE_KEY=your_private_key \
   -e PRIVATE_KEY_HE=your_he_private_key \
   -e CHAINED_PROOF_CONTRACT_ADDRESS=contract_address \
-  -e RPC_URL=your_rpc_url \
+  -e "RPC_URL=https://primary.example/rpc,https://backup1.example/rpc" \
   -e CHAIN_ID=1337 \
   -e OPENING_PROOF_ADDRESS=opening_proof_address \
   privacy-accounts-processor
@@ -71,7 +71,7 @@ docker build -f docker/Dockerfile.datastream -t privacy-accounts-datastream .
 docker run -p 3006:3006 \
   -e PRIVATE_KEY=your_private_key \
   -e CONTRACT_ADDRESS=datastream_contract_address \
-  -e RPC_URL=your_rpc_url \
+  -e "RPC_URL=https://primary.example/rpc,https://backup1.example/rpc" \
   -e CHAIN_ID=1337 \
   -v datastream_data:/app/apps/datastream-server/server-stream \
   privacy-accounts-datastream
@@ -110,7 +110,9 @@ The processor requires the following environment variables:
 - `PRIVATE_KEY`: Private key for the wallet
 - `PRIVATE_KEY_HE`: Private key for homomorphic encryption
 - `CHAINED_PROOF_CONTRACT_ADDRESS`: Datastream contract address
-- `RPC_URL`: RPC URL for the Ethereum node
+- `RPC_URL`: JSON-RPC endpoint(s). Comma-separated for a primary plus rotating fallbacks, e.g. `https://primary.example/rpc,https://backup1.example/rpc`; the first entry carries all traffic and every entry is checked against `CHAIN_ID` at startup, so a fallback on another network is never used
+- `RPC_TIMEOUT_MS`: optional — hard deadline for one request against one endpoint (default: 15000)
+- `RPC_COOLDOWN_MS`: optional — how long a failing endpoint is skipped; doubles per consecutive failure up to 5 minutes (default: 30000)
 - `CHAIN_ID`: Chain ID for the Ethereum node (default: 1337)
 - `PORT`: Port to run the server on (default: 3006)
 - `OPENING_PROOF_ADDRESS`: Opening proof contract address
@@ -121,7 +123,9 @@ The datastream service requires the following environment variables:
 
 - `PRIVATE_KEY`: Private key for the wallet (must be the contract owner)
 - `CONTRACT_ADDRESS`: Datastream contract address
-- `RPC_URL`: RPC URL for the Ethereum node
+- `RPC_URL`: JSON-RPC endpoint(s). Comma-separated for a primary plus rotating fallbacks, e.g. `https://primary.example/rpc,https://backup1.example/rpc`; the first entry carries all traffic and every entry is checked against `CHAIN_ID` at startup, so a fallback on another network is never used
+- `RPC_TIMEOUT_MS`: optional — hard deadline for one request against one endpoint (default: 15000)
+- `RPC_COOLDOWN_MS`: optional — how long a failing endpoint is skipped; doubles per consecutive failure up to 5 minutes (default: 30000)
 - `CHAIN_ID`: Chain ID for the Ethereum node (default: 1337)
 - `PORT`: Port to run the server on (default: 3006)
 

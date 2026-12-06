@@ -11,7 +11,7 @@ import { ProofPath } from "fixed-merkle-tree";
 import { ProcessorEndpoint } from "../../../../types/protocol/common";
 import { createMimcMerkelTree, toPaddedHex, keccakTreeHasher } from "../../../utils";
 import { hexToBytes } from "@noble/hashes/utils";
-import { IOMap, ModuleEdge, ModuleEdgeInput, ModuleNode, ModuleProof, UnsealConditionModule } from "../types";
+import { IOMap, ModuleEdge, ModuleEdgeInput, ModuleNode, ModuleProof, ProofProductionContext, UnsealConditionModule } from "../types";
 import { UnsealConditionProof } from "../../proofs/types";
 import { ProofLibraryType } from "../../proofs";
 import { SmallerThanProof } from "../../proofs/lib/004_smaller_than";
@@ -30,9 +30,13 @@ import { circomHashTie, cryptoTools } from "@nihilium/zkp-circuits";
  */
 
 export class HashTieModule extends UnsealConditionModule {
-    
-    
-    
+
+    // Deliberately not flagged per-processor. Whether this module's proof can be shared depends on
+    // what the collection binds tied_value to, not on the module: bound to the opening module's
+    // reveal_value it is per-processor, bound to its metadata_root_hash it is one proof for the whole
+    // seal. UnsealPathProducer.perProcessorModuleIds works that out from the graph.
+
+
 
     constructor(
         proofLibrary: ProofLibraryType,
@@ -78,6 +82,11 @@ export class HashTieModule extends UnsealConditionModule {
                 description: "The hash that is tied to the value",
                 proof_key: hash_tie_proof_id,
                 signal_key: "tied_hash",
+                // poseidon1 of the preimage, and the application picks one preimage per recovery, so
+                // this is the same for every processor whatever the tied value is. Without this,
+                // ZKEmailModule -- which binds its subject_value here -- would be reclassified
+                // per-processor and its one shared proof would become k.
+                per_processor: false,
             },
         }
     }
@@ -90,9 +99,42 @@ export class HashTieModule extends UnsealConditionModule {
         console.timeEnd("circomHashTie.proof");
         var return_proofs = ["0x" + cryptoTools.uint8ArrayToHex(proof.proof)];
         var return_public_inputs = [proof.publicSignals];
-        
-        return {proofs: return_proofs, public_inputs: return_public_inputs, outputs: {}}
 
+        // Emitted rather than left empty: tied_hash is what a downstream module binds to, and it can
+        // only read it from here.
+        return {
+            proofs: return_proofs,
+            public_inputs: return_public_inputs,
+            outputs: this.obtain_outputs(return_public_inputs),
+        }
+
+    }
+
+    /**
+     * Only the preimage is application-supplied; the tied value comes from whatever the collection
+     * binds this module's `tied_value` input to.
+     */
+    override productionInputs(): IOMap {
+        return {
+            preimage: { type_order: ["HexString"], user_input: true, required: true,
+                description: "The hash-tie preimage (hex) chosen by the application" },
+        };
+    }
+
+    /**
+     * The tied value is the one the chain will substitute into the proof's `tied_value` signal, so
+     * it has to be read from the graph rather than assumed. This used to always take the seal's
+     * reveal_value, which is right only for a collection that wires `reveal_value -> tied_value`;
+     * anything else (metadata_root_hash, say) proved over one value and verified against another.
+     *
+     * The fallback keeps direct callers and hand-built contexts working, and is exactly the old
+     * behaviour. Normalized through BigInt because the two sources are textually different
+     * renderings of the same field element -- public_package.reveal_value is already decimal, while
+     * an upstream output is the raw public signal -- and the circom witness depends on the text.
+     */
+    override async produce(ctx: ProofProductionContext, inputs: { preimage: string }): Promise<ModuleProof> {
+        const tied_value = ctx.bound_inputs?.tied_value ?? ctx.seal.public_package.reveal_value;
+        return this.produce_proofs(inputs.preimage, BigInt(tied_value).toString());
     }
 
     

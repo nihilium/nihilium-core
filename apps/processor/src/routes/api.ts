@@ -18,6 +18,6 @@ router.post('/request_seal', (req, res, next) => {
   next();
 }, request_seal);
 
-router.post('/request_unseal', express.json({ limit: '10mb' }), request_unseal);
+router.post('/request_unseal', express.json({ limit: '10mb', inflate: false }), request_unseal);
 
 export default router;

@@ -2,38 +2,72 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { router as apiRouter } from './routes/api';
-import { Processor, deployedProtocolContracts, NETWORK_IDS } from '@nihilium/core';
+import { Processor, deployedProtocolContracts, NETWORK_IDS, createRpcProvider, parseRpcEndpoints } from '@nihilium/core';
+import { ORDER } from '@nihilium/registry';
 import { buildPaymentVerifier } from './payment';
 //Only for debugging purposes
 //import { Processor, deployedProtocolContracts, NETWORK_IDS } from '../../../packages/privacy-lib/src/index';
 //import { Processor, deployedProtocolContracts, NETWORK_IDS } from '@nihilium/core/src/index';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
-import { ethers, Network } from 'ethers';
+import { ethers } from 'ethers';
 import { createEvidenceStore } from './evidence';
 dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Ensures a Baby Jubjub private key is a valid scalar in the base-point
+// subgroup: 1 <= key < ORDER (ORDER is the prime subgroup order from
+// @nihilium/registry). Throws with the env var name/index on failure.
+function assertWithinBjjOrder(key: string, label: string): void {
+  let scalar: bigint;
+  try {
+    scalar = BigInt(key.startsWith('0x') ? key : `0x${key}`);
+  } catch {
+    throw new Error(`${label} is not a valid hex private key.`);
+  }
+  if (scalar <= 0n || scalar >= ORDER) {
+    throw new Error(
+      `${label} is out of range: Baby Jubjub private keys must satisfy 1 <= key < ${ORDER}.`
+    );
+  }
+}
+
+// Parses a comma-separated list of BJJ keys, validating every entry against the
+// subgroup order. registry-manager stores these as lists; the node uses the first.
+function parseBjjKeyList(raw: string | undefined, label: string): string[] {
+  const keys = (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  keys.forEach((key, i) => assertWithinBjjOrder(key, `${label}[${i}]`));
+  return keys;
+}
+
 async function main() {
+  // Unified env names (PROCESSOR_*), shared with registry-manager. No legacy
+  // fallbacks: the process fails if the expected variable is not set.
+  const envProcessorPrivateKey = process.env.PROCESSOR_PRIVATE_KEY;
+  const signingKeys = parseBjjKeyList(process.env.PROCESSOR_SIGNING_PRIVATE_KEYS, 'PROCESSOR_SIGNING_PRIVATE_KEYS');
+  const heKeys = parseBjjKeyList(process.env.PROCESSOR_HE_PRIVATE_KEYS, 'PROCESSOR_HE_PRIVATE_KEYS');
+  const envSigningPrivateKey = signingKeys[0];
+  const envHePrivateKey = heKeys[0];
 
   const argv = await yargs(hideBin(process.argv))
         .option('processor-private-key', {
             alias: 'ppk',
             type: 'string',
             description: 'Private key for the processor wallet',
-            required: !process.env.CHAIN_PRIVATE_KEY,
+            required: !envProcessorPrivateKey,
         })
         .option('private-key-signing', {
             alias: 'pk',
             type: 'string',
             description: 'Private key for the wallet',
-            required: !process.env.PRIVATE_KEY,
+            required: !envSigningPrivateKey,
         })
         .option('private-key-private-he', {
-            alias: 'pk',
+            alias: 'pkhe',
             type: 'string',
             description: 'Private key for the wallet',
-            required: !process.env.PRIVATE_KEY_HE,
+            required: !envHePrivateKey,
         })
         .option('contract-address', {
             alias: 'ca',
@@ -44,7 +78,7 @@ async function main() {
         .option('rpc-url', {
             alias: 'rpc',
             type: 'string',
-            description: 'RPC URL for the Ethereum node',
+            description: 'RPC URL for the Ethereum node; a comma-separated list uses the first as primary and the rest as rotating fallbacks',
             required: !process.env.RPC_URL,
         })
         .option('port', {
@@ -60,9 +94,9 @@ async function main() {
             required: !process.env.CHAIN_ID,
         }).argv;
 
-    const processorPrivateKey = (argv.processorPrivateKey || process.env.CHAIN_PRIVATE_KEY) as string;
-    const privateKey = (argv.privateKey || process.env.PRIVATE_KEY) as string;
-    const privateKeyHE = (argv.privateKeyHE || process.env.PRIVATE_KEY_HE) as string;
+    const processorPrivateKey = (argv.processorPrivateKey || envProcessorPrivateKey) as string;
+    const privateKey = (argv.privateKey || envSigningPrivateKey) as string;
+    const privateKeyHE = (argv.privateKeyHE || envHePrivateKey) as string;
     const chainId = (argv.chainId || process.env.CHAIN_ID || 1337) as number;  
     const contractAddress = deployedProtocolContracts[chainId]["ChainedProofV2"]?.address as string;
     const openingProofAddress = deployedProtocolContracts[chainId]["opening_proof"]?.address as string;
@@ -71,20 +105,31 @@ async function main() {
     // const port = (argv.port || process.env.PORT || 3005) as number;
   // Load environment variables
   
-  const rpcUrl = (argv.rpcUrl || process.env.RPC_URL) as string;
-  
+  const rpcUrls = parseRpcEndpoints(argv.rpcUrl || process.env.RPC_URL);
+
   const port = (argv.port || process.env.PORT || 3006) as number;
 
-  if (!privateKey || !contractAddress || !rpcUrl) {
+  if (!privateKey || !contractAddress || rpcUrls.length === 0) {
       throw new Error("Missing required configuration: private key, contract address, or RPC URL.");
   }
-  console.log(chainId, rpcUrl, contractAddress);
-  
-  // Create a custom network for any chain ID. Mark it as a static network so
-  // ethers trusts the configured chain id instead of performing an eth_chainId
-  // roundtrip (and throwing "network changed") on every getNetwork() call.
-  const network = new Network('custom', chainId);
-  const provider = new ethers.JsonRpcProvider(rpcUrl, network, { staticNetwork: network });
+
+  // Validate the resolved BJJ keys (covers keys supplied via CLI, not just env).
+  assertWithinBjjOrder(privateKey, 'processor signing private key');
+  assertWithinBjjOrder(privateKeyHE, 'processor HE private key');
+
+  console.log(chainId, rpcUrls.join(','), contractAddress);
+
+  // Primary endpoint carries all traffic, the rest are rotating fallbacks. The network is static so
+  // ethers trusts the configured chain id instead of performing an eth_chainId roundtrip (and throwing
+  // "network changed") against whichever endpoint happens to answer.
+  const provider = createRpcProvider(rpcUrls, chainId);
+  // Check every endpoint up front: a fallback on the wrong network is worse than no fallback, and the
+  // static network the provider pins means ethers would never ask.
+  for (const endpoint of await provider.verifyEndpoints()) {
+      console.log(`RPC endpoint ${endpoint.host}: ` +
+          (endpoint.wrongChain ? 'WRONG CHAIN, will not be used'
+              : endpoint.healthy ? 'ok' : `unavailable (${endpoint.lastError})`));
+  }
   const wallet = new ethers.Wallet(processorPrivateKey, provider);
 
   // Create Express app
@@ -92,8 +137,10 @@ async function main() {
 
   // Middleware
   app.use(cors({ origin: '*' })); // Allow all origins
-  app.use(express.json({ limit: '50mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '50mb' }));  
+  // inflate: false rejects compressed bodies (415) before decoding. Express 5's body-parser
+  // decodes br/zstd, which exposes the Brotli decoder (CVE-2026-111497) to unauthenticated input.
+  app.use(express.json({ limit: '50mb', inflate: false }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb', inflate: false }));
    // Parse URL-encoded bodies
   app.locals.processor = new Processor(
     privateKey, 
@@ -122,10 +169,19 @@ async function main() {
   // Health check endpoint
   app.get('/health', async (req, res) => {
     const evidence = await app.locals.evidenceStore.checkHealth();
+    // Hosts only: provider URLs carry API keys and this route is unauthenticated — and it is what the
+    // container healthcheck probes, so RPC state stays informational and never changes the status code.
+    const endpoints = provider.getEndpointHealth();
     const payload = {
       status: evidence.healthy ? 'ok' : 'degraded',
       timestamp: new Date().toISOString(),
       evidence,
+      rpc: {
+        endpoints: endpoints.length,
+        healthy: endpoints.filter(e => e.healthy).length,
+        primaryHealthy: endpoints[0]?.healthy ?? false,
+        detail: endpoints,
+      },
     };
     if (healthStrict && !evidence.healthy) {
       res.status(503).json(payload);

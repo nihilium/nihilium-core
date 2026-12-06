@@ -1,5 +1,4 @@
-declare const stringifyBigInts: (obj: object) => any;
-declare const unstringifyBigInts: (obj: object) => any;
+import { stringifyBigInts, unstringifyBigInts } from "./scalar";
 import { PrivKey, PubKey, Keypair, babyJub } from "./types";
 import { BabyJubAffinePoint, BabyJubExtPoint, SNARK_FIELD_SIZE } from "./types";
 import { ExtPointType } from "@noble/curves/abstract/edwards";
@@ -26,13 +25,18 @@ export declare function combineChunksWithCarry(chunks: bigint[], size?: bigint):
 declare function pruneBuffer(buff: Buffer): Buffer<ArrayBufferLike>;
 declare function stringToCurve(mimc: any, string: string): any;
 declare function prv2pub(prv: Buffer): ExtPointType;
-declare function ffEncodedToBigInt(babyJub: any, encoded: bigint): any;
+/**
+ * `encoded` is already a base-field element, so this is a reduction into the field. It used to run
+ * through a circomlibjs-style `F.fromObject` / `F.e` round-trip, which is the identity on any value
+ * already in `[0, p)`.
+ */
+declare function ffEncodedToBigInt(_curve: unknown, encoded: bigint): bigint;
 /**
  * An internal function which formats a random private key to be compatible
  * with the BabyJub curve. This is the format which should be passed into the
  * PubKey and other circuits.
  */
-declare function formatPrivKeyForBabyJub(privKey: bigint): any;
+declare function formatPrivKeyForBabyJub(privKey: bigint): bigint;
 /**
  * Function to use when you have just the scalar value of the private key
  * and you need to convert it to the public key (Ax, Ay)

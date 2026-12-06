@@ -10,7 +10,7 @@ import { KeccakTreeEntryProof } from "../../proofs/lib/003_keccak_tree_entry";
 import { ProcessorEndpoint } from "../../../../types/protocol/common";
 import { createMimcMerkelTree, toPaddedHex, keccakTreeHasher } from "../../../utils";
 import { hexToBytes } from "@noble/hashes/utils";
-import { IOMap, ModuleEdge, ModuleEdgeInput, ModuleNode, ModuleProof, UnsealConditionModule } from "../types";
+import { IOMap, ModuleEdge, ModuleEdgeInput, ModuleNode, ModuleProof, ProofProductionContext, UnsealConditionModule } from "../types";
 import { UnsealConditionProof } from "../../proofs/types";
 import { ProofLibraryType } from "../../proofs";
 import { cryptoTools } from "@nihilium/zkp-circuits";
@@ -27,7 +27,7 @@ import { cryptoTools } from "@nihilium/zkp-circuits";
 
 export class DefaultAnchoredOpeningProofModule extends UnsealConditionModule {
 
-
+    override requires_unique_proof_per_processor: boolean = true;
     private opening_proof: UnsealConditionProof;
     private top_level_merkle_tree_proof: UnsealConditionProof;
     private sub_tree_merkle_tree_proof: UnsealConditionProof;
@@ -114,6 +114,11 @@ export class DefaultAnchoredOpeningProofModule extends UnsealConditionModule {
                 proof_key: opening_proof_id,
                 signal_key: "metadata_root_hash",
                 description: "The metadata root hash",
+                // One metadata root is chosen for the whole seal and every package carries its hash,
+                // so a module bound to this can be produced once and shared even though this module
+                // cannot. That is what lets a passport condition behind a HashTie cost one scan
+                // rather than one per processor.
+                per_processor: false,
             },
             timestamp: {
                 name: "timestamp",
@@ -121,6 +126,10 @@ export class DefaultAnchoredOpeningProofModule extends UnsealConditionModule {
                 proof_key: top_level_merkle_tree_proof_id,
                 signal_key: "block_timestamp",
                 description: "The timestamp of the block that contains the reveal value",
+                // Every processor proves against the same anchoring instant -- the unsealing client
+                // resolves one and refuses to proceed if they disagree -- which is why ZKEmailModule
+                // is shared today despite consuming it. ctx.timestamp exists for the same reason.
+                per_processor: false,
             },
             sub_tree_index: {
                 name: "sub_tree_index",
@@ -152,13 +161,13 @@ export class DefaultAnchoredOpeningProofModule extends UnsealConditionModule {
      * @param opening_public_inputs 
      * @returns 
      */
-    async produce_proofs(dataStream: IDualDataStream, processor: ProcessorEndpoint, opening_proof: any, opening_public_inputs: any[]): Promise<ModuleProof> {
+    async produce_proofs(dataStream: IDualDataStream, processor: ProcessorEndpoint, opening_proof: any, opening_public_inputs: any[], from_timestamp: number = 0): Promise<ModuleProof> {
         var return_proofs = [opening_proof];
         var return_public_inputs = [opening_public_inputs];
         var reveal_value = opening_public_inputs[this.opening_proof.getSignalIndex("reveal_value")[0]];
 
         const { dualProof, globalProof, localProof, timestamp, globalIndex, localIndex, blockHash, dualLeafValue }
-            = await dataStream.getProof(reveal_value);
+            = await dataStream.getProof(reveal_value, from_timestamp);
 
         var reveal_value_hash = keccakTreeHasher(reveal_value, 0n);
 
@@ -202,7 +211,18 @@ export class DefaultAnchoredOpeningProofModule extends UnsealConditionModule {
         };
     }
 
-    
-
-    
+    /**
+     * Context-driven: the opening module needs no application input. It reads the anchored
+     * opening proof + public signals from the seal and resolves the merkle proofs against
+     * the datastream, so the driver can run it with an empty resolver.
+     */
+    override async produce(ctx: ProofProductionContext): Promise<ModuleProof> {
+        return this.produce_proofs(
+            ctx.dataStreams[0],
+            ctx.processor,
+            ctx.seal.private_package.proof,
+            ctx.seal.private_package.public_signals,
+            ctx.from_timestamp,
+        );
+    }
 }

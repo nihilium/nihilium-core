@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as hre from "hardhat";
 import * as dotenv from "dotenv";
+import { VERIFIER_CONFIGS, PROXY_CONFIGS } from "./static_contracts";
 dotenv.config();
 
 // Interface for deployed contract data
@@ -34,6 +35,7 @@ async function deployContract(
     deployer: ethersjs.Wallet,
     gasPrice: bigint,
     nonce: number,
+    // Constructor arguments
     ...args: any[]
 ): Promise<DeployedContract> {
     console.log(`Deploying ${contractName}...`);
@@ -97,12 +99,14 @@ function getContractABI(contractPath: string): any[] {
 }
 
 // Helper to load existing deployment data
-function loadExistingDeployments(chainId: string): { deploymentData: DeploymentData; bytecodeMap: BytecodeMap } {
+function loadExistingDeployments(chainId: string): { deploymentData: DeploymentData; bytecodeMap: BytecodeMap; knownDeployedContracts: { [name: string]: string } } {
     const deploymentFilename = `deployed-contracts-${chainId}.json`;
     const deploymentByteCodeFilename = `deployed-contracts-bytecode-${chainId}.json`;
+    const knownDeployedContractsFilename = `known_deployed_contracts-${chainId}.json`;
     const deploymentPath = path.join(__dirname, deploymentFilename);
     const deploymentByteCodePath = path.join(__dirname, deploymentByteCodeFilename);
-
+    const knownDeployedContractsPath = path.join(__dirname, knownDeployedContractsFilename);
+    const knownDeployedContracts: { [name: string]: string } = JSON.parse(fs.readFileSync(knownDeployedContractsPath, "utf-8"));
     const deploymentData: DeploymentData = {};
     const bytecodeMap: BytecodeMap = {};
 
@@ -135,11 +139,11 @@ function loadExistingDeployments(chainId: string): { deploymentData: DeploymentD
         }
 
         console.log(`Loaded existing deployments for chain ${chainId}`);
-        return { deploymentData, bytecodeMap };
+        return { deploymentData, bytecodeMap, knownDeployedContracts };
     }
 
     console.log(`No existing deployments found for chain ${chainId}`);
-    return { deploymentData, bytecodeMap };
+    return { deploymentData, bytecodeMap, knownDeployedContracts };
 }
 
 // Helper to check if contract needs redeployment
@@ -232,36 +236,19 @@ async function main() {
     console.log("Compilation complete.");
 
     // Load existing deployments
-    const { deploymentData: existingDeployments, bytecodeMap: existingBytecodeMap } = loadExistingDeployments(chainId.toString());
+    const { deploymentData: existingDeployments, bytecodeMap: existingBytecodeMap, knownDeployedContracts } = loadExistingDeployments(chainId.toString());
     const deploymentData: DeploymentData = { ...existingDeployments };
     const bytecodeMap: BytecodeMap = { ...existingBytecodeMap };
     //TimeDelayProof
     var nonce = (await wallet.provider?.getTransactionCount(wallet.address, "pending")) || 0;
     // --- DEPLOY VERIFIERS ---
-    const verifierConfigs = [
-        { name: "TopLevelMerkleProof", artifactPath: "contracts/proofs/TopLevelMerkleProof.sol/TopLevelMerkleProof", contractPath: "contracts/proofs/TopLevelMerkleProof.sol:TopLevelMerkleProof" },
-        { name: "MerkleTreeProof", artifactPath: "contracts/proofs/MerkleTreeProof.sol/MerkleTreeProof", contractPath: "contracts/proofs/MerkleTreeProof.sol:MerkleTreeProof" },
-        { name: "KeccakTreeEntry", artifactPath: "contracts/proofs/KeccakTreeEntry.sol/KeccakTreeEntry", contractPath: "contracts/proofs/KeccakTreeEntry.sol:KeccakTreeEntry" },
-        { name: "GreaterOrEqualThen", artifactPath: "contracts/proofs/GreaterOrEqualThen.sol/GreaterOrEqualThen", contractPath: "contracts/proofs/GreaterOrEqualThen.sol:GreaterOrEqualThen" },
-        { name: "SmallerThan", artifactPath: "contracts/proofs/SmallerThan.sol/SmallerThan", contractPath: "contracts/proofs/SmallerThan.sol:SmallerThan" },
-        { name: "TimeDelayProof", artifactPath: "contracts/proofs/TimeDelayProof.sol/TimeDelayProof", contractPath: "contracts/proofs/TimeDelayProof.sol:TimeDelayProof" },
-        { name: "VerifyEDDSA", artifactPath: "contracts/proofs/VerifyEDDSA.sol/VerifyEDDSA", contractPath: "contracts/proofs/VerifyEDDSA.sol:VerifyEDDSA" },
-        { name: "VerifyECDSA", artifactPath: "contracts/proofs/VerifyECDSA.sol/VerifyECDSA", contractPath: "contracts/proofs/VerifyECDSA.sol:VerifyECDSA" },
+    // The contract set lives in static_contracts.ts so verify_static.ts sees exactly the same
+    // list. Add contracts there, not here.
+    const verifierConfigs = VERIFIER_CONFIGS;
 
-        { name: "AdditionProof", artifactPath: "contracts/proofs/AdditionProof.sol/AdditionProof", contractPath: "contracts/proofs/AdditionProof.sol:AdditionProof" },
-        //ManualChoiceProof
-        { name: "ManualChoice", artifactPath: "contracts/proofs/ManualChoice.sol/ManualChoice", contractPath: "contracts/proofs/ManualChoice.sol:ManualChoice" },
-        { name: "ValueInjection", artifactPath: "contracts/proofs/ValueInjection.sol/ValueInjection", contractPath: "contracts/proofs/ValueInjection.sol:ValueInjection" },
-        { name: "Poseidon2Verifier", artifactPath: "contracts/proofs/Poseidon2.sol/Poseidon2Verifier", contractPath: "contracts/proofs/Poseidon2.sol:Poseidon2Verifier" },
-        //{ name: "ZKPassport_7", artifactPath: "contracts/proofs/ZKPassport_7.sol/ZKPassport_7", contractPath: "contracts/proofs/ZKPassport_7.sol:ZKPassport_7" },
-        // { name: "generic_adjacent_tree_proof", artifactPath: "contracts/generic_adjacent_tree_proof.sol/BaseHonkVerifier", contractPath: "contracts/generic_adjacent_tree_proof.sol:BaseHonkVerifier" },
-        //{ name: "generic_tree_proof", artifactPath: "contracts/generic_tree_proof.sol/BaseHonkVerifier", contractPath: "contracts/generic_tree_proof.sol:BaseHonkVerifier" },
-        // { name: "sub_tree_merkle_proof", artifactPath: "contracts/decomissioned/sub_tree_merkle_proof.sol/sub_tree_merkle_proof", contractPath: "contracts/decomissioned/sub_tree_merkle_proof.sol:sub_tree_merkle_proof" },
-        // { name: "top_level_merkle_proof", artifactPath: "contracts/decomissioned/top_level_merkle_proof.sol/top_level_merkle_proof", contractPath: "contracts/decomissioned/top_level_merkle_proof.sol:top_level_merkle_proof" },
-        { name: "opening_proof", artifactPath: "contracts/proofs/opening_proof.sol/opening_proof", contractPath: "contracts/proofs/opening_proof.sol:opening_proof" },
-        { name: "hash_tie", artifactPath: "contracts/proofs/hash_tie.sol/hash_tie", contractPath: "contracts/proofs/hash_tie.sol:hash_tie" },
-        { name: "zk_email_proof", artifactPath: "contracts/proofs/EmailSendVerifier.sol/email_send_no_body", contractPath: "contracts/proofs/EmailSendVerifier.sol:email_send_no_body" },
-    ];
+    // Proxy verifiers -- contracts that take other verifiers' addresses as constructor
+    // arguments. Shared with verify_static.ts; see static_contracts.ts for the arg-ref grammar.
+    const proxyConfigs = PROXY_CONFIGS;
 
     const verifierAddresses: { [name: string]: string } = {};
 
@@ -289,6 +276,71 @@ async function main() {
                 saveDeploymentState(chainId.toString(), deploymentData, bytecodeMap);
             }
             verifierAddresses[config.name] = existing.address;
+        }
+    }
+    /**
+     * Record an alias as its own entry pointing at the same address. The bytecode is carried too,
+     * because needsRedeployment looks up both deploymentData and bytecodeMap by name -- an alias
+     * without it would look like a fresh contract and be "redeployed" on the next run.
+     */
+    const registerAliases = (aliases: string[] | undefined, address: string, abi: any, bytecode: string) => {
+        for (const alias of aliases ?? []) {
+            deploymentData[alias] = { address, abi };
+            bytecodeMap[alias] = bytecode;
+            verifierAddresses[alias] = address;
+        }
+    };
+
+    /** Resolve one reference to an address, or undefined when this chain does not have it. */
+    const resolveRef = (ref: string): string | undefined =>
+        ref.startsWith("SELECT:")
+            ? verifierAddresses[ref.slice("SELECT:".length)]
+            : knownDeployedContracts[ref];
+
+    for (const config of proxyConfigs) {
+        const resolved: (string | string[])[] = [];
+        let missing: string | undefined;
+
+        for (const arg of config.args) {
+            if (Array.isArray(arg)) {
+                const addresses: string[] = [];
+                for (const ref of arg) {
+                    const address = resolveRef(ref);
+                    if (!address) { missing = ref; break; }
+                    addresses.push(address);
+                }
+                if (missing) break;
+                resolved.push(addresses);
+            } else {
+                const address = resolveRef(arg);
+                if (!address) { missing = arg; break; }
+                resolved.push(address);
+            }
+        }
+
+        if (missing) {
+            console.log(
+                `Skipping ${config.name}: "${missing}" is not deployed on chain ${chainId}. ` +
+                `Add it to known_deployed_contracts-${chainId}.json once it exists there.`);
+            continue;
+        }
+
+        const contractBytecode = getContractBytecode(config.artifactPath);
+        if (needsRedeployment(config.name, contractBytecode, existingDeployments, existingBytecodeMap)) {
+            const proxy = await deployContract(
+                config.name, config.contractPath, wallet, gasPrice, nonce, ...resolved);
+            deploymentData[proxy.name] = { address: proxy.address, abi: proxy.abi };
+            bytecodeMap[proxy.name] = proxy.bytecode;
+            verifierAddresses[config.name] = proxy.address;
+            registerAliases(config.aliases, proxy.address, proxy.abi, proxy.bytecode);
+            nonce++;
+            // Save state after successful deployment
+            saveDeploymentState(chainId.toString(), deploymentData, bytecodeMap);
+        } else {
+            // Nothing redeployed, but an alias added since the last run still needs recording.
+            const existing = existingDeployments[config.name];
+            registerAliases(config.aliases, existing.address, existing.abi, contractBytecode);
+            saveDeploymentState(chainId.toString(), deploymentData, bytecodeMap);
         }
     }
 

@@ -9,8 +9,8 @@ export function setApiEndpoint(endpoint: string) {
     apiEndpoint = endpoint;
 }
 
-export async function getProcessors(): Promise<SelectableProcessor[]>{
-    const response = await fetch(`${apiEndpoint}/${API_PATHS.GET_PROCESSORS}`);
+export async function getProcessors(apiUrl: string = apiEndpoint): Promise<SelectableProcessor[]>{
+    const response = await fetch(`${apiUrl}/${API_PATHS.GET_PROCESSORS}`);
     const data = await response.json();
     return data;
 // return [
@@ -37,8 +37,8 @@ export async function getProcessors(): Promise<SelectableProcessor[]>{
 
 }
 
-export async function getDatastreams(): Promise<SelectableDataStream[]>{
-    const response = await fetch(`${apiEndpoint}/${API_PATHS.GET_DATA_STREAMS}`);
+export async function getDatastreams(apiUrl: string = apiEndpoint): Promise<SelectableDataStream[]>{
+    const response = await fetch(`${apiUrl}/${API_PATHS.GET_DATA_STREAMS}`);
     const data = await response.json();
     return data;
     // return [
@@ -84,7 +84,7 @@ export async function getFullDatastreams(): Promise<nhsdk.DataStreamClient[]> {
     const dataStreams = await getDatastreams();
     return dataStreams.map(dataStream => new nhsdk.DataStreamClient(dataStream.url));
 }
-export async function getFullProcessors(): Promise<nhsdk.protocolTypes.ProcessorEndpoint[]> {
+export async function getFullProcessors(): Promise<nhsdk.types.ProcessorEndpoint[]> {
     const processors = await getProcessors();
     return Promise.all(processors.map(async processor => await getProcessorEndpoint(processor)));
 }

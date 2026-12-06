@@ -3,37 +3,63 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+const { execFileSync } = require('child_process');
 const FormData = require('form-data');
 require('dotenv').config();
+
+// Get circuit name from command line
+const circuitName = process.argv[2];
+const dryRun = process.argv.includes('--dry-run');
+if (!circuitName || circuitName.startsWith('--')) {
+  console.error('Usage: node upload_to_pinata.js <circuit_name> [--dry-run]');
+  console.error('Example: node upload_to_pinata.js opening_proof');
+  process.exit(1);
+}
 
 // Configuration
 const PINATA_API_KEY = process.env.PINATA_API_KEY;
 const PINATA_SECRET_API_KEY = process.env.PINATA_SECRET_API_KEY;
 
-if (!PINATA_API_KEY || !PINATA_SECRET_API_KEY) {
+if (!dryRun && (!PINATA_API_KEY || !PINATA_SECRET_API_KEY)) {
   console.error('Error: PINATA_API_KEY and PINATA_SECRET_API_KEY must be set in .env file');
-  process.exit(1);
-}
-
-// Get circuit name from command line
-const circuitName = process.argv[2];
-if (!circuitName) {
-  console.error('Usage: node upload_to_pinata.js <circuit_name>');
-  console.error('Example: node upload_to_pinata.js opening_proof');
   process.exit(1);
 }
 
 // Define paths
 const buildDir = path.join(__dirname, '../circom-circuits/build', circuitName);
 const ipfsRefsDir = path.join(__dirname, '../src/ipfsrefs');
+const arkDir = path.join(__dirname, '../../groth16-ark');
 
-// File mappings: source file pattern -> destination name
+// File mappings: source file (relative to buildDir, or absolute) -> destination name
 const fileMapping = {
   'groth16_verifier.sol': 'verifier.sol',
   'groth16_vkey.json': 'vkey.json',
   'groth16_pkey.zkey': 'zkey.zkey',
-  [`${circuitName}_js/${circuitName}.wasm`]: 'wasm.wasm'
+  [`${circuitName}_js/${circuitName}.wasm`]: 'wasm.wasm',
+  // arkworks backend. The prover wasm is circuit-independent (same CID for every circuit); it must
+  // come from the same build as the @nihilium/groth16-ark glue bundled into the SDK, so upload
+  // after `npm run build -w @nihilium/groth16-ark` and rebuild the SDK from that same build.
+  'groth16_pkey.arkkey': 'arkkey.arkkey',
+  [path.join(arkDir, 'pkg-web/groth16_ark_bg.wasm')]: 'ark_prover.wasm',
+  [path.join(arkDir, 'pkg-web-mt/groth16_ark_bg.wasm')]: 'ark_prover_mt.wasm',
 };
+
+/**
+ * (Re)generates the compressed arkworks proving key from the zkey when it is missing or older:
+ * it must be the same key as the zkey/vkey pinned next to it, or its proofs will not verify.
+ */
+function ensureArkKey() {
+  const zkey = path.join(buildDir, 'groth16_pkey.zkey');
+  const arkKey = path.join(buildDir, 'groth16_pkey.arkkey');
+  if (!fs.existsSync(zkey)) return;
+  if (fs.existsSync(arkKey) && fs.statSync(arkKey).mtimeMs >= fs.statSync(zkey).mtimeMs) return;
+  const converter = path.join(arkDir, 'target/release/zkey2ark');
+  if (!fs.existsSync(converter)) {
+    console.warn(`Warning: ${converter} not built (npm run build:native -w @nihilium/groth16-ark); skipping arkkey`);
+    return;
+  }
+  console.log(execFileSync(converter, [zkey, arkKey, '--compressed'], { encoding: 'utf8' }).trim() + '\n');
+}
 
 async function uploadToIPFS(filePath, fileName) {
   return new Promise((resolve, reject) => {
@@ -82,11 +108,18 @@ async function uploadFiles() {
     files: {}
   };
 
+  ensureArkKey();
+
   for (const [sourcePattern, destName] of Object.entries(fileMapping)) {
-    const sourcePath = path.join(buildDir, sourcePattern);
+    const sourcePath = path.resolve(buildDir, sourcePattern);
     
     if (!fs.existsSync(sourcePath)) {
       console.warn(`Warning: File not found: ${sourcePath}`);
+      continue;
+    }
+
+    if (dryRun) {
+      console.log(`[dry-run] ${destName.padEnd(20)} <- ${sourcePath} (${fs.statSync(sourcePath).size} bytes)`);
       continue;
     }
 
@@ -100,6 +133,11 @@ async function uploadFiles() {
       console.error(`✗ Failed to upload ${sourcePattern}:`, error.message);
       throw error;
     }
+  }
+
+  if (dryRun) {
+    console.log('\n[dry-run] nothing uploaded, ipfsrefs unchanged');
+    return results;
   }
 
   // Ensure ipfsrefs directory exists

@@ -1,6 +1,6 @@
 import { ethers, keccak256, Signer, toBeHex } from "ethers";
 import MerkleTree from "fixed-merkle-tree";
-import { buildMimc7 } from "circomlibjs";
+import { mimc7Hash } from "./mimc7";
 import jwtTools from "jsonwebtoken";
 import { HexString } from "ethers/lib.commonjs/utils/data";
 
@@ -10,7 +10,6 @@ export function toPaddedHex(bn: bigint, length = 32): string {
 //The value of a mimc hash of (42n, 42n)
 export const ZERO = 7507787612525723758659662260399184323980001748885802124580171315331567144978n
 export const ZERO_KECCAK = "0x937759b0c00d3bc82439e3acdb505be98d7bca79f508bb77a8bfafc2666260a6"
-var mimc:any = null;
 
 /**
  * The the MimC tree hash function,
@@ -33,14 +32,7 @@ export var keccakTreeHasher:(left: any, right: any) => any = (left: any, right: 
 };
 
 export async function createMimcMerkelTree(depth: number, leaves: string[]): Promise<MerkleTree> {
-    if(mimc == null){
-        mimc = await buildMimc7();
-    }
-    treeHasher = (left: any, right: any): string => {
-        var pos = mimc.hash(BigInt(left), BigInt(right))
-        var curvePoint = mimc.F.toString(pos)           
-        return curvePoint;
-    }
+    treeHasher = (left: any, right: any): string => mimc7Hash(BigInt(left), BigInt(right)).toString();
     const tree = new MerkleTree(depth, leaves, {hashFunction: treeHasher, zeroElement: ZERO.toString()});
     return tree;
 }

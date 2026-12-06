@@ -1,6 +1,8 @@
-import type { Processor } from '@nihilium/core';
-import type { SingleSealRequest, SingleUnsealRequest } from '@nihilium/core/dist/types/protocol/common';
+import type { Processor, types } from '@nihilium/core';
 import type { EvidenceMeta } from './types';
+
+type SingleSealRequest = types.SingleSealRequest;
+type SingleUnsealRequest = types.SingleUnsealRequest;
 
 export async function buildEvidenceMeta(
   processor: Processor,

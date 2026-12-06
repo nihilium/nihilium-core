@@ -4,6 +4,9 @@
     "verifier.sol": "QmY8gbd7jDc6eTrXjQMZZiDnf23yHhQQc5JWu6RG1bfYbN",
     "vkey.json": "QmbrdeYSrvGMQ1bBTvSacPtEF2BfXw1EGMocs9vekhaazt",
     "zkey.zkey": "QmPU7MjsDjaSZ4hNCRRDLLXbNWBLwVnyRhc8kPpcELbosA",
-    "wasm.wasm": "QmRZkW64aDSgRP77AUMu9uGTgY1ktBEkA7k6ZH7ab9Eikb"
+    "wasm.wasm": "QmRZkW64aDSgRP77AUMu9uGTgY1ktBEkA7k6ZH7ab9Eikb",
+    "arkkey.arkkey": "QmNUqbJBAtCU4N7W5eZEdtJ7bN9ERnB5eSh7tHtiCwgbUw",
+    "ark_prover.wasm": "QmQYeqp82jChs95Co8XNJayuM6AoHy99PF8tgwUcK85qjo",
+    "ark_prover_mt.wasm": "QmPhQVqmCrpKoGEg6izrmkrCqJy3UUvgwH1ZN5TwD9THqv"
   }
 }

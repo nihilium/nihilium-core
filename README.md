@@ -126,6 +126,8 @@ Express HTTP server managing an encrypted data stream backed by `EVMDataStreamNo
 
 Configured via CLI flags (`--private-key`, `--contract-address`, `--rpc-url`, `--chain-id`, `--port`) or environment variables. Default port: **3006**.
 
+`--rpc-url` / `RPC_URL` takes a comma-separated list of JSON-RPC endpoints: the first carries all traffic and the rest are rotating fallbacks, used in order while an earlier endpoint errors out (see [Multi-endpoint RPC](#multi-endpoint-rpc)).
+
 #### `apps/processor`
 
 Express HTTP server performing seal/unseal operations via the `Processor` class.
@@ -141,6 +143,8 @@ Express HTTP server performing seal/unseal operations via the `Processor` class.
 
 Configured via CLI flags (`--private-key-signing`, `--private-key-private-he`, `--rpc-url`, `--chain-id`, `--port`) or environment variables. Default port: **3005**.
 
+`--rpc-url` / `RPC_URL` accepts the same comma-separated endpoint list as the datastream server.
+
 #### `apps/test-ui`
 
 React 18 testing interface built with Material-UI and `@nihilium/client-sdk`. Used for demonstrating and testing the end-to-end privacy flow in the browser.
@@ -149,16 +153,37 @@ React 18 testing interface built with Material-UI and `@nihilium/client-sdk`. Us
 
 The `docker/` directory provides Docker Compose configurations for both services:
 
-- `Dockerfile.datastream` / `docker-compose.datastream.yml` — builds and runs the datastream server with persistent volume for stream data; env vars: `PRIVATE_KEY`, `CONTRACT_ADDRESS`, `RPC_URL`, `CHAIN_ID`
-- `Dockerfile.processor` / `docker-compose.processor.yml` — builds and runs the processor server; env vars: `PRIVATE_KEY`, `PRIVATE_KEY_HE`, `CHAINED_PROOF_CONTRACT_ADDRESS`, `RPC_URL`, `CHAIN_ID`, `OPENING_PROOF_ADDRESS`
+- `Dockerfile.datastream` / `docker-compose.datastream.yml` — builds and runs the datastream server with persistent volume for stream data; env vars: `PRIVATE_KEY`, `CONTRACT_ADDRESS`, `RPC_URL` (comma-separated list supported), `CHAIN_ID`
+- `Dockerfile.processor` / `docker-compose.processor.yml` — builds and runs the processor server; env vars: `PRIVATE_KEY`, `PRIVATE_KEY_HE`, `CHAINED_PROOF_CONTRACT_ADDRESS`, `RPC_URL` (comma-separated list supported), `CHAIN_ID`, `OPENING_PROOF_ADDRESS`
 - Both services expose port **3006**, include health checks, and run as non-root users
+
+### Multi-endpoint RPC
+
+A provider that hangs or errors out used to be able to stall a whole datastream: ethers gives each request a
+300 s deadline, and the publish loop waits inside it. Both servers now take an endpoint list and fail over.
+
+```bash
+RPC_URL="https://primary.example/rpc,https://backup1.example/rpc,https://backup2.example/rpc"
+```
+
+- The **first endpoint carries all traffic**. The others are used in order only while an earlier one is failing, and traffic returns to the primary once it recovers.
+- Only faults that mean "this endpoint cannot answer" move traffic off it: connection errors, timeouts, HTTP 5xx and 429, unparseable bodies, and JSON-RPC errors that come from the node rather than the request — internal errors (`-32603`, `-32005`) and messages such as `rate limit`, `header not found`, `missing trie node`. A revert, a bad nonce or a fee rejection is a real answer, so it stays on the endpoint that gave it instead of being replayed elsewhere.
+- Each attempt has a hard deadline (`RPC_TIMEOUT_MS`, default 15000) and a failing endpoint is then skipped for a cooldown (`RPC_COOLDOWN_MS`, default 30000, doubling per consecutive failure up to 5 minutes). A throttled endpoint gets at most two requests before failover rather than being retried until the deadline.
+- When **every** endpoint is cooling down, one request still goes out — to the endpoint that recovers soonest — so a request never pays every outstanding timeout at once.
+- Every endpoint is checked for the configured chain id at startup and before it is first used, and an endpoint on another network is never used. The chain id is configured, so ethers is pinned to it and would otherwise never ask.
+- Requests are not merged into JSON-RPC batches, because a batch can only be answered by one endpoint as a whole. Signed transactions go to **every** endpoint instead of failing over sequentially: an endpoint can accept a transaction and never propagate it, which would strand an insert. If nobody accepts, the rejection handed back is the primary's, since the caller branches on the reason.
+- A null `eth_getTransactionReceipt` / `eth_getTransactionByHash` is confirmed against the other usable endpoints before it is reported, because the insert may have been mined through a fallback. Endpoints that are cooling down are not asked — the pending-transaction poll runs every 3 s and must not queue behind a known-bad endpoint.
+- Both servers' `/health` routes report per-endpoint state under `rpc` — host only, never the URL, which carries the provider key — and stay HTTP 200 so an RPC outage is visible without restarting the container.
+
+Implemented by `createRpcProvider` / `FailoverJsonRpcProvider` in `packages/core/src/lib/rpc_provider.ts`. A single `RPC_URL` value behaves as before, plus the timeout and the chain id check.
 
 ## Getting Started
 
 ### Prerequisites
 
 - **Node.js** 18+
-- **Rust** (stable) — for building `dlog-solver-rs`
+- **Rust** (stable) — only to build the `dlog-solver-rs` native addon (needed by the processor at runtime, not by `build-lib`)
+- **wasm-pack** + **nightly Rust** (`rust-src`, `wasm32-unknown-unknown`) — only to rebuild `groth16-ark` after changing its Rust source
 - **Circomkit** / **snarkjs** — for compiling Circom circuits (optional, pre-compiled artifacts included)
 - **Nargo** / **Barretenberg (`bb`)** — only needed to recompile the legacy Noir circuits
 - **Docker** (optional) — for containerised deployment
@@ -169,12 +194,17 @@ The `docker/` directory provides Docker Compose configurations for both services
 # Install all workspace dependencies
 npm install
 
-# Build the Rust dlog-solver (requires Rust toolchain)
-cd packages/dlog-solver-rs && npm run build && cd ../..
-
-# Build all libraries (zkp-circuits → privacy-lib → client-sdk)
+# Build all libraries (zkp-circuits → core → client-sdk); stops at the first failing package
 npm run build-lib
+
+# Only for running the processor: build the Rust dlog-solver addon (requires Rust toolchain)
+cd packages/dlog-solver-rs && npm run build && cd ../..
 ```
+
+`build-lib` needs no Rust toolchain. The Rust-generated JavaScript it depends on is committed:
+
+- `packages/groth16-ark/pkg-web`, `pkg-web-mt` and `pkg-node` are the arkworks prover glue and wasm, exactly what npm publishes. The browser SDK bundles the glue but loads the prover wasm from IPFS, so the two must come from the same build. After changing the Rust source, run `npm run build -w @nihilium/groth16-ark` (wasm-pack, nightly for the multi-threaded build), re-pin with `packages/zkp-circuits/scripts/upload_to_pinata.js`, and commit the regenerated `pkg-*` directories. `publish-lib` refuses to publish if the built wasm differs from the pinned copies.
+- `packages/dlog-solver-rs/index.js` and `index.d.ts` are the napi-generated loader and types. The `.node` binary itself is not committed.
 
 ### Running Tests
 
@@ -197,7 +227,7 @@ cd apps/datastream-server
 npm run dev -- \
   --private-key="YOUR_PRIVATE_KEY" \
   --contract-address="CONTRACT_ADDRESS" \
-  --rpc-url="RPC_URL" \
+  --rpc-url="https://primary.example/rpc,https://backup1.example/rpc" \
   --chain-id=31337
 ```
 
@@ -207,7 +237,7 @@ cd apps/processor
 npm run dev -- \
   --private-key-signing="YOUR_SIGNING_KEY" \
   --private-key-private-he="YOUR_HE_PRIVATE_KEY" \
-  --rpc-url="RPC_URL" \
+  --rpc-url="https://primary.example/rpc,https://backup1.example/rpc" \
   --chain-id=31337
 ```
 

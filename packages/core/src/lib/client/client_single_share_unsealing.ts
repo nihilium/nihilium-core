@@ -9,10 +9,9 @@ import { cryptoTools } from "@nihilium/zkp-circuits";
 import { UnsealConditionCollection } from "../unseal_conditions/collections/UnsealConditionCollection";
 import { UnsealConditionTemplate } from "../unseal_conditions/collections/UnsealConditionTemplate";
 import { hexToBytes } from "@noble/hashes/utils";
-import { CompiledModule, UnsealConditionModule } from "../unseal_conditions/modules";
 
 
-export type UnsealingState = { 
+export type UnsealingState = {
     phase: UnsealingStatus
     seal: SingleSealStoragePackage,
     unseal_response?: SingleSealUnsealRequestResponse
@@ -21,6 +20,11 @@ export type UnsealingState = {
     data_stream_global_index?: number
 }
 
+// Proof production moved to UnsealPathProducer; this class is now transport-only. The resolver/event
+// types are re-exported from their new home so existing importers keep working unchanged.
+export type { UnsealResolver, UnsealResolvers, UnsealModuleEvent } from "../unseal_conditions/UnsealPathProducer";
+export { UnsealModulePhase, UnsealModuleError } from "../unseal_conditions/UnsealPathProducer";
+
 export class ClientSingleShareUnsealingProcess implements IClientSingleShareUnsealingProcess {
    
     public processor: ProcessorEndpoint;
@@ -28,13 +32,14 @@ export class ClientSingleShareUnsealingProcess implements IClientSingleShareUnse
     private seal: SingleSealStoragePackage;
     public dataStreams: IDualDataStream[] = [];
     public unsealingState: UnsealingState;
-    public unsealConditionCollection: UnsealConditionCollection;
+    // Retained for callers that supply it; the unseal flow itself does not use it, so it is optional.
+    public unsealConditionCollection?: UnsealConditionCollection;
     public unsealConditionTemplate: UnsealConditionTemplate;
     private storageKey: string;
     private awaiting_reveal_value_to_be_provable: boolean;
     constructor(
         processor: ProcessorEndpoint,
-        unsealConditionCollection: UnsealConditionCollection,
+        unsealConditionCollection: UnsealConditionCollection | undefined,
         unsealConditionTemplate: UnsealConditionTemplate,
         data_stream_mapping: {[address:string]:IDualDataStream},
         seal: SingleSealStoragePackage
@@ -65,15 +70,26 @@ export class ClientSingleShareUnsealingProcess implements IClientSingleShareUnse
         }
     }
 
-    getModulesForPath(proof_index: number): {compiled_module: CompiledModule, module: UnsealConditionModule}[] {
-        var toReturn: {compiled_module: CompiledModule, module: UnsealConditionModule}[] = [];
-
-        for(var module of this.unsealConditionTemplate.compiled_collection.compiled_modules[proof_index]) {
-            toReturn.push({compiled_module: module, 
-                module: this.unsealConditionTemplate.module_library.getModule(module.module_name, 
-                    this.unsealConditionTemplate.proof_library)});
+    /**
+     * Options-object factory. Builds the {[address]: dataStream} map from the dataStreams
+     * array and runs initialize().
+     */
+    static async create(opts: {
+        processor: ProcessorEndpoint;
+        collection?: UnsealConditionCollection;
+        template: UnsealConditionTemplate;
+        dataStreams: IDualDataStream[];
+        seal: SingleSealStoragePackage;
+    }): Promise<ClientSingleShareUnsealingProcess> {
+        const mapping: { [address: string]: IDualDataStream } = {};
+        for (const dataStream of opts.dataStreams) {
+            mapping[dataStream.getAddress()] = dataStream;
         }
-        return toReturn;
+        const process = new ClientSingleShareUnsealingProcess(
+            opts.processor, opts.collection, opts.template, mapping, opts.seal,
+        );
+        await process.initialize();
+        return process;
     }
 
     private isLocalStorageAvailable(): boolean {
@@ -138,11 +154,16 @@ async stop_awaiting_reveal_value_to_be_provable(): Promise<void> {
     this.awaiting_reveal_value_to_be_provable = false;
 }
 
-async await_reveal_value_to_be_provable(callback?: () => void): Promise<void> {
+/**
+ * `from` restricts the wait to a publication anchored at or after that timestamp. Without it a
+ * re-published reveal value reports provable off its ORIGINAL round, and the proof produced right
+ * after — which asks for the newer round — would find nothing.
+ */
+async await_reveal_value_to_be_provable(callback?: () => void, from: number = 0): Promise<void> {
     this.awaiting_reveal_value_to_be_provable = true;
     while(this.awaiting_reveal_value_to_be_provable) {
         await new Promise(resolve => setTimeout(resolve, 500));
-        var isProvable = await this.reveal_value_published();
+        var isProvable = await this.reveal_value_published(from);
         if(isProvable) {
             if(callback) {
                 callback();
@@ -152,10 +173,10 @@ async await_reveal_value_to_be_provable(callback?: () => void): Promise<void> {
     }
 }
 
-    async reveal_value_published(): Promise<boolean> {
+    async reveal_value_published(from: number = 0): Promise<boolean> {
         //if(this.phase == UnsealingStatus.REVEAL_VALUE_SENT){
             //TODO check other reveal conditions
-            var isProvable = await this.dataStreams[0].isProvable(BigInt(this.seal.public_package.reveal_value).toString())
+            var isProvable = await this.dataStreams[0].isProvable(BigInt(this.seal.public_package.reveal_value).toString(), from)
             if(isProvable) {
                 this.update_state(UnsealingStatus.REVEAL_VALUE_EXPOSED)
             }
@@ -266,7 +287,7 @@ async await_reveal_value_to_be_provable(callback?: () => void): Promise<void> {
         if(open_metadata) {
             private_scalar = open_metadata(private_scalar)
         }else{
-            var metadata_root_shrinked = cryptoTools.shrinkToBits(BigInt(this.seal.private_package.metadata_root), 247);
+            var metadata_root_shrinked = cryptoTools.shrinkToBits(BigInt(this.seal.private_package.metadata_root || "0"), 247);
             private_scalar = private_scalar - metadata_root_shrinked
         }
         
@@ -279,8 +300,26 @@ async await_reveal_value_to_be_provable(callback?: () => void): Promise<void> {
         // Save the unseal response to state and localStorage
         this.unsealingState.unseal_response = processor_response;
         this.update_state(UnsealingStatus.DONE);
-        
+
         return result;
+    }
+
+    /**
+     * Recover this processor's composite private scalar — the discrete log of the seal's
+     * constructed_public_key — from the unseal response. This is the same value process_unseal_response
+     * derives before decrypting the per-processor encrypted_secret, but returned raw so the threshold
+     * client can collect k of them and FDTDecrypt the combinatorial-threshold fdt_seal. Does not mutate
+     * phase (unlike process_unseal_response).
+     */
+    recover_composite_scalar(response?: SingleSealUnsealRequestResponse): bigint {
+        response = response ?? this.unsealingState.unseal_response;
+        if (!response) {
+            throw new Error("No unseal response to recover the composite scalar from");
+        }
+        const metadata_root_shrinked = cryptoTools.shrinkToBits(
+            BigInt(this.seal.private_package.metadata_root || "0"), 247,
+        );
+        return BigInt(response.unpacked_private_scalar) - metadata_root_shrinked;
     }
 
     async initialize(): Promise<void> {

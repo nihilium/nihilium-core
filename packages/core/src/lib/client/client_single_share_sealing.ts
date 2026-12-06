@@ -1,5 +1,4 @@
 import { ProcessorEndpoint, ClientProcessorSealingPhase, SecretThrowawayPackage, PROTOCOL_PROCESSOR_PATHS, RevealConditions, SingleSealRequestResponse, SingleSealRequest, RevealConditionRequest, SingleSealStoragePackage, RevealCondition, SingleUnsealRequest } from "../../types/protocol/common";
-import { buildPoseidon, buildBabyjub, buildEddsa } from "circomlibjs";
 import { IClientSingleShareSealingProcess } from "../../types/protocol/common";
 // import { BigNumber } from "ethers";
 import { circomOpeningProof, cryptoTools } from "@nihilium/zkp-circuits";
@@ -174,6 +173,27 @@ export class ClientSingleShareSealingProcess implements IClientSingleShareSealin
                 // }
     }
 
+    /**
+     * Options-object factory. Payment is a pluggable per-operation strategy; omit it for
+     * unauthorized processors. initialize() is called separately because its inputs (secret,
+     * metadata root, template inputs, stream mapping) are seal-specific.
+     */
+    static create(opts: {
+        processor: ProcessorEndpoint;
+        dataStreams: IDualDataStream[];
+        template: UnsealConditionTemplate;
+        provingHints?: any;
+        payment?: PaymentProvider | null;
+    }): ClientSingleShareSealingProcess {
+        return new ClientSingleShareSealingProcess(
+            opts.processor,
+            opts.dataStreams,
+            opts.template,
+            opts.provingHints ?? {},
+            opts.payment ?? null,
+        );
+    }
+
     async initialize(secret: bigint, metadata_root: bigint, template_inputs: {[key:string]:any} = {}, data_stream_mapping: {[key:string]:string} = {}): Promise<void> {
         if(this.phase != ClientProcessorSealingPhase.NOT_STARTED) {
             throw new Error("Sealing process already started");
@@ -204,7 +224,13 @@ export class ClientSingleShareSealingProcess implements IClientSingleShareSealin
         // Implementation will be added later
     }
 
-async request_commitment_to_processor(require_proof: boolean = false): Promise<SingleSealStoragePackage> {
+/**
+ * Payment + POST only: charges the processor and returns its raw seal response WITHOUT running
+ * the local ZK proof. Split out of request_commitment_to_processor so an orchestrator can persist
+ * the (paid) response before the heavy, crash-prone process_seal_response — a crash during proving
+ * then resumes locally and never re-charges the processor.
+ */
+async post_commitment_request(require_proof: boolean = false): Promise<SingleSealRequestResponse> {
     const commitment_request = await this.request_commitment(require_proof, false);
     const request_url = this.processor.url + PROTOCOL_PROCESSOR_PATHS.REQUEST_SEAL;
 
@@ -222,7 +248,12 @@ async request_commitment_to_processor(require_proof: boolean = false): Promise<S
     if (response.status != 200) {
         throw new Error("Failed to request commitment");
     }
-    return await this.process_seal_response(response.data);
+    return response.data;
+}
+
+async request_commitment_to_processor(require_proof: boolean = false): Promise<SingleSealStoragePackage> {
+    const response = await this.post_commitment_request(require_proof);
+    return await this.process_seal_response(response);
 }
 
     async request_commitment( require_proof: boolean = false, call_processor: boolean = true): Promise<SingleSealRequest> {
@@ -394,11 +425,12 @@ async request_commitment_to_processor(require_proof: boolean = false): Promise<S
       
         //TODO should be removed and replaced with the DTE method
         // -------------------------------------------------------------------------------------------
-        //encrypt shamir secret using ECC
+        //encrypt secret using ECC
         // -------------------------------------------------------------------------------------------  
         var newCombinedPublicKeyX = BigInt(proof.publicSignals[9])
         var newCombinedPublicKeyY = BigInt(proof.publicSignals[10])
            
+        //OLD should be deprecated and replaced with the NihiliumClient
         var encrypted_shamir_key = cryptoTools.encryptECCBabyJub(this.secret, cryptoTools.coordinatesToExtPointBigint(newCombinedPublicKeyX, newCombinedPublicKeyY) )
  
          
@@ -410,6 +442,7 @@ async request_commitment_to_processor(require_proof: boolean = false): Promise<S
         
         return {
             private_package: {
+                constructed_public_key: [newCombinedPublicKeyX.toString(), newCombinedPublicKeyY.toString()],
                 cyphertexts:  encrypted_message_hexes.map(a => BigInt(a).toString()),//(proof.parsedSignals.outputs[0] as Curve[]).map(bigint => [bigint.x.toString(), bigint.y.toString()]).flat(),
                 empheral_keys:  encrypted_empheral_hexes.map(a => BigInt(a).toString()),//(proof.parsedSignals.outputs[1] as Curve[]).map(bigint => [bigint.x.toString(), bigint.y.toString()]).flat(),                
                 public_key_he: [this.processor.public_he_encryption_key[0].toString(), this.processor.public_he_encryption_key[1].toString()],
@@ -422,6 +455,7 @@ async request_commitment_to_processor(require_proof: boolean = false): Promise<S
                 metadata_root: this.metadata_root.toString(), //This metadata root can be hashed or even encrypted to create password protection
                 reveal_value: BigInt(proof.publicSignals[0]).toString(),
                 unseal_collection_id: this.unsealConditionTemplate.collection_id,
+                //TODO should be moved up
                 proving_hints: this.proving_hints,
             },
             public_package: { //TODO should be different proof of the severed commitment
@@ -444,6 +478,27 @@ async request_commitment_to_processor(require_proof: boolean = false): Promise<S
 
     get_phase(): ClientProcessorSealingPhase {
         return this.phase;
+    }
+
+    /** The random reveal-value preimage generated in initialize(); persist it to resume later. */
+    get_reveal_value_preimage(): bigint {
+        return this.reveal_value_preimage;
+    }
+
+    /**
+     * Rehydrate a process that was serialized mid-flight so it can resume against persisted data
+     * after a crash — without generating a fresh, mismatched reveal-value preimage. initialize() must
+     * be called first (it deterministically recomputes unseal_condition_root and re-imports zkeddsa);
+     * this restores the random preimage bound to the earlier request and sets the phase.
+     *
+     * - phase PROCESSING_COMMITMENT (default): resume the local ZK proof against a persisted paid
+     *   response (process_seal_response).
+     * - phase GENERATING_SECRETS: resume the paid POST with the identical request (post_commitment_request),
+     *   for the narrow crash-during-POST window.
+     */
+    load_state(state: { reveal_value_preimage: bigint; phase?: ClientProcessorSealingPhase }): void {
+        this.reveal_value_preimage = state.reveal_value_preimage;
+        this.phase = state.phase ?? ClientProcessorSealingPhase.PROCESSING_COMMITMENT;
     }
 
     get_secret_throwaway_packages(): SecretThrowawayPackage[] {

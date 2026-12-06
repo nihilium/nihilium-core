@@ -4,6 +4,8 @@ import { AddressMap } from "../collections/types";
 import { ProofLibraryType } from "../proofs";
 import { UnsealConditionProof } from "../proofs/types";
 import { UnsealProofAction } from "../types";
+import type { IDualDataStream } from "../../data_stream/types";
+import type { ProcessorEndpoint, SingleSealStoragePackage } from "../../../types/protocol/common";
 
 
 export type IOType = "Timestamp" | "BigInt" | "Number" | "String" | "HexString" | "Randomness" | "Other" | "Boolean" | IOType[];
@@ -19,6 +21,17 @@ export type ModuleOutput = {
     description: string;
     proof_key: string;
     signal_key: string; //[Start index, length]
+    /**
+     * Whether this output's value differs per processor. Defaults to the producing module's own
+     * requires_unique_proof_per_processor.
+     *
+     * Set false for an output that is the same for every processor even though the module producing
+     * it is not -- the opening module is per-processor because its proof binds that processor's
+     * reveal_value, but its metadata_root_hash is one value chosen once for the whole seal. A
+     * consumer bound to such an output can still be produced once and shared, which is the
+     * difference between one ZK proof per seal and one per processor.
+     */
+    per_processor?: boolean;
 }
 export type IOMap = {
     [key: string]: IO;
@@ -292,7 +305,59 @@ export type ModuleProof = {
     }
 }
 
+/**
+ * Protocol-supplied context handed to every module during unseal proof production.
+ * The driver (ClientSingleShareUnsealingProcess.runPath) assembles this so modules can
+ * pull what they need from the seal / datastreams / upstream module outputs, and only ask
+ * the application for the truly external inputs declared by `productionInputs()`.
+ */
+export type ProofProductionContext = {
+    dataStreams: IDualDataStream[];
+    processor: ProcessorEndpoint;
+    seal: SingleSealStoragePackage;
+    // outputs of modules already produced earlier in this path, keyed by CompiledModule.module_id
+    upstream: { [module_id: string]: ModuleProof };
+    /**
+     * "Now" from a proving perspective: the block timestamp anchoring the opening proof's reveal
+     * value. Every timestamp a module puts in a public signal has to be this one, because the chain
+     * substitutes the opening module's timestamp output into those signals at verify time.
+     * Supplied here rather than read from `upstream` because the opening module is per-processor
+     * while most timestamp consumers are shared, and the producer's guard (rightly) refuses to let a
+     * shared module read a per-processor output.
+     */
+    timestamp?: number;
+    /**
+     * Which publication of the reveal value to build the opening proof from — a lower bound on its
+     * anchoring timestamp. Unset means the earliest publication.
+     */
+    from_timestamp?: number;
+    /** Contract addresses a module needs at production time, e.g. a verifier named in a public signal. */
+    address_map?: AddressMap;
+    /**
+     * The values the chain will substitute into this module's `user_input: false` inputs at verify
+     * time, keyed by the module's own input name.
+     *
+     * A module declares such an input, the collection binds it to an upstream module's output with a
+     * signal_pass edge, and the verifier overwrites that public-input slot with the upstream value
+     * before checking the proof. A module that proves over some other value therefore produces a
+     * proof that cannot verify -- so the producer resolves these from the compiled graph and hands
+     * them over, and the module never has to know which node feeds it.
+     *
+     * A binding is absent when the collection leaves the input unbound, or when this module is
+     * produced once and shared but the value would come from a per-processor output. Modules
+     * therefore read it as `ctx.bound_inputs?.<name> ?? <their own default>`.
+     */
+    bound_inputs?: { [input_name: string]: any };
+}
+
 export abstract class UnsealConditionModule {
+    /**
+     * A signal for the proving system if this module must be executed for each processor separately
+     * or not. It defaults to false because most modules can be directly re-used. A notable example
+     * is the default anchored opening module, which must be executed for each processor separately
+     * because each processor has a different reveal value
+     */    
+    public requires_unique_proof_per_processor: boolean = false;
     public name: string = "";
     public short_description: string = "";
     public description: string = "";
@@ -379,10 +444,34 @@ export abstract class UnsealConditionModule {
 
     /**
      * Produces the proofs for the module
-     * @param args 
+     * @param args
      */
     async produce_proofs(...args: any[]): Promise<ModuleProof> {
         throw new Error("Not implemented");
+    }
+
+    /**
+     * The external inputs the application must supply for this module's proof production,
+     * beyond what the protocol context (seal/datastreams/upstream) already provides.
+     * Empty means the module is fully context-driven and needs no resolver.
+     * The unseal driver reads this to decide whether a resolver is required; codegen reads
+     * it to emit typed resolver stubs.
+     */
+    productionInputs(): IOMap {
+        return {};
+    }
+
+    /**
+     * Uniform producer entrypoint used by the fork driver. Maps the protocol context and
+     * the application-supplied external inputs onto this module's `produce_proofs(...)`.
+     * The base throws with guidance so a module without produce() fails loudly; each
+     * standard module that participates in the driver overrides this.
+     */
+    async produce(_ctx: ProofProductionContext, _inputs: { [key: string]: any } = {}): Promise<ModuleProof> {
+        throw new Error(
+            `Module "${this.name}" does not implement produce(ctx, inputs); ` +
+            `override it (mapping ctx/inputs to produce_proofs) or call produce_proofs directly.`
+        );
     }
 
     /**
@@ -425,6 +514,10 @@ export abstract class UnsealConditionModule {
                         throw new Error("Failed to compile module " + this.name + ": Input mapping for input " + input + " has " + input_mapping[input].output_signal_indexes.length + " output signal indexes, expected 1");
                     }
                 }
+            } else if (input_mapping[input] !== undefined) {
+                if (input_mapping[input].output_signal_indexes.length !== 2) {
+                    throw new Error("Failed to compile module " + this.name + ": Input mapping for input " + input + " has " + input_mapping[input].output_signal_indexes.length + " output signal indexes, expected 1");
+                }
             }
         }
         var nodes = this.proofList;
@@ -457,14 +550,25 @@ export abstract class UnsealConditionModule {
                     throw new Error("Failed to compile module " + this.name + ": Public input index not found for input " + module_input_key + " for proof " + node.proof.data.name);
                 }
                 if (input_edge.input_type === ModuleEdgeInput.user_input) {
-                    return_actions.push({
-                        action: ACTION_STATIC_INPUT_FROM_USER,
-                        params: {
-                            module_input_key: module_input_key,
-                            output_proof_index: current_proof_depth + new_node_index,
-                            public_input_index: public_input_index,
-                        }
-                    });
+                    if (input_mapping[module_input_key] !== undefined) {
+                        return_actions.push({
+                            action: ACTION_PASS_SIGNAL,
+                            params: {
+                                public_input_indexes: node.proof.getSignalIndex(input_edge.mapping[1]),
+                                output_proof_index: input_mapping[module_input_key].output_proof_index,
+                                output_signal_indexes: input_mapping[module_input_key].output_signal_indexes,
+                            }
+                        });
+                    } else {
+                        return_actions.push({
+                            action: ACTION_STATIC_INPUT_FROM_USER,
+                            params: {
+                                module_input_key: module_input_key,
+                                output_proof_index: current_proof_depth + new_node_index,
+                                public_input_index: public_input_index,
+                            }
+                        });
+                    }
                 }
                 if (input_edge.input_type === ModuleEdgeInput.static_input) {
                     return_actions.push({

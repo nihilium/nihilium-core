@@ -30,7 +30,7 @@ Or for high availability you can do 3/20= 1140
 */
 
 
-export function FDTEncrypt(message: bigint, pubKeys: PubKey[], threshold: number) {
+export function FDTEncrypt(message: bigint, pubKeys: PubKey[], threshold: number, m: number = 1) {
     if(threshold > pubKeys.length) {
         throw new Error("Threshold is greater than the number of public keys");
     }
