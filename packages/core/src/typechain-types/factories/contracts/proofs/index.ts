@@ -7,7 +7,6 @@ export * as learnedCallProxySol from "./LearnedCallProxy.sol";
 export * as poseidon2Sol from "./Poseidon2.sol";
 export * as testZkPassportUpstreamSol from "./TestZKPassportUpstream.sol";
 export * as zkPassportProofSol from "./ZKPassportProof.sol";
-export * as encryptProofSol from "./encrypt_proof.sol";
 export * as interfaces from "./interfaces";
 export { AdditionProof__factory } from "./AdditionProof__factory";
 export { Between__factory } from "./Between__factory";

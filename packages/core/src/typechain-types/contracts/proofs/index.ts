@@ -13,8 +13,6 @@ import type * as testZkPassportUpstreamSol from "./TestZKPassportUpstream.sol";
 export type { testZkPassportUpstreamSol };
 import type * as zkPassportProofSol from "./ZKPassportProof.sol";
 export type { zkPassportProofSol };
-import type * as encryptProofSol from "./encrypt_proof.sol";
-export type { encryptProofSol };
 import type * as interfaces from "./interfaces";
 export type { interfaces };
 export type { AdditionProof } from "./AdditionProof";

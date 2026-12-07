@@ -40,8 +40,6 @@ export type { BaseHonkVerifier } from "./contracts/proofs/EmailSendVerifier.sol/
 export { BaseHonkVerifier__factory } from "./factories/contracts/proofs/EmailSendVerifier.sol/BaseHonkVerifier__factory";
 export type { Email_send_no_body } from "./contracts/proofs/EmailSendVerifier.sol/Email_send_no_body";
 export { Email_send_no_body__factory } from "./factories/contracts/proofs/EmailSendVerifier.sol/Email_send_no_body__factory";
-export type { Encrypt_proof } from "./contracts/proofs/encrypt_proof.sol/Encrypt_proof";
-export { Encrypt_proof__factory } from "./factories/contracts/proofs/encrypt_proof.sol/Encrypt_proof__factory";
 export type { FixedCallProxyProof } from "./contracts/proofs/FixedCallProxy.sol/FixedCallProxyProof";
 export { FixedCallProxyProof__factory } from "./factories/contracts/proofs/FixedCallProxy.sol/FixedCallProxyProof__factory";
 export type { FormatBoundData } from "./contracts/proofs/FormatBoundData";

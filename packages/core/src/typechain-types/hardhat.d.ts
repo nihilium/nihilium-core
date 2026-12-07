@@ -86,18 +86,6 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.IVerifier__factory>;
     getContractFactory(
-      name: "BaseHonkVerifier",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.BaseHonkVerifier__factory>;
-    getContractFactory(
-      name: "Encrypt_proof",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.Encrypt_proof__factory>;
-    getContractFactory(
-      name: "IVerifier",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.IVerifier__factory>;
-    getContractFactory(
       name: "FixedCallProxyProof",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.FixedCallProxyProof__factory>;
@@ -293,21 +281,6 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.IVerifier>;
     getContractAt(
-      name: "BaseHonkVerifier",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.BaseHonkVerifier>;
-    getContractAt(
-      name: "Encrypt_proof",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.Encrypt_proof>;
-    getContractAt(
-      name: "IVerifier",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.IVerifier>;
-    getContractAt(
       name: "FixedCallProxyProof",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
@@ -511,18 +484,6 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.IVerifier>;
     deployContract(
-      name: "BaseHonkVerifier",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.BaseHonkVerifier>;
-    deployContract(
-      name: "Encrypt_proof",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.Encrypt_proof>;
-    deployContract(
-      name: "IVerifier",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.IVerifier>;
-    deployContract(
       name: "FixedCallProxyProof",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.FixedCallProxyProof>;
@@ -712,21 +673,6 @@ declare module "hardhat/types/runtime" {
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Email_send_no_body>;
-    deployContract(
-      name: "IVerifier",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.IVerifier>;
-    deployContract(
-      name: "BaseHonkVerifier",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.BaseHonkVerifier>;
-    deployContract(
-      name: "Encrypt_proof",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.Encrypt_proof>;
     deployContract(
       name: "IVerifier",
       args: any[],
