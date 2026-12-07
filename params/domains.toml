@@ -1,0 +1,23 @@
+# Domain separation. `ids` feed the Poseidon2 sponge capacity (circuits, Solidity, Rust, TS);
+# `tags` are byte-string domains for SHA-2 / Keccak / HKDF constructions. Tags are prefixed at use
+# with "nihilium/<suite name>/" and suffixed with "/v1".
+[ids]
+CT_POINTS = 1           # hash of the 8 ciphertext points (point_org / point_he)
+CT_EPHEMERAL = 2        # hash of the 8 ephemeral keys
+SEVERED_COMMIT = 3      # H(severed_commit_preimage)
+METADATA_ROOT = 4       # H(metadata_root)
+METADATA_COMMIT = 5     # H(metadata_root, severed_commit_preimage)
+UNSEAL_ROOT_COMMIT = 6  # H(unseal_condition_root, H(severed_commit_preimage))
+SEAL_MESSAGE = 7        # message the processor signs over its ciphertext + commitments
+REVEAL_VALUE = 8        # H(severed_commit_preimage, severed_random_value)
+SCHNORR_CHALLENGE = 9   # c = H(R, A, m)
+HASH_TIE = 10           # hash_tie circuit: tied_hash = low248(H(pre_image))
+USER_PREIMAGE = 11      # Poseidon2Verifier unseal condition (1..3 user inputs)
+
+[tags]
+registry_pok = "registry-pok"
+ecies = "ecies"
+dleq = "dleq"
+keyderiv = "keyderiv"
+schnorr_nonce = "schnorr-nonce"
+dte = "dte"

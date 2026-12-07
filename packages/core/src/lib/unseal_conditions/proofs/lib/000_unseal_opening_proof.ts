@@ -3,9 +3,8 @@ import {  UnsealConditionProof } from "../types";
 
 
 /**
- * The very first proof usually take in the chain.
- * Provides a merkle proof of a datastream
- * Wraps circuit top_level_merkle_proof
+ * The very first proof in every chain: wraps the opening_proof circuit (NihiliumCore(31, 8)).
+ * Public signals, in circuit order (see crypto-rs `circuit_inputs::opening_proof`).
  */
 export const UnsealOpeningProof = new UnsealConditionProof({
     name: "UnsealOpeningProof",
@@ -14,13 +13,13 @@ export const UnsealOpeningProof = new UnsealConditionProof({
     version: "1.0.0",
     public_signals: {
         reveal_value: [0, 1],
-        unseal_condition_root_commit: [1, 1],
+        unseal_condition_root: [1, 1],
         metadata_root_hash: [2, 1],
-        ephemeralKey_he: [3, 16],
-        point_he: [19, 16],
-        publicKey_validated: [35, 2],
-        publicKeyHe_validated: [37, 2],
-        newCombinedPublicKey: [39, 2],
+        hashed_ephemeral_keys_he: [3, 1],
+        hashed_points_he: [4, 1],
+        publicKey_validated: [5, 2],
+        publicKeyHe_validated: [7, 2],
+        newCombinedPublicKey: [9, 2],
     },
     complexity_score: 250_000,
 });

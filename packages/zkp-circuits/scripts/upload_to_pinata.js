@@ -3,15 +3,15 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
-const { execFileSync } = require('child_process');
 const FormData = require('form-data');
 require('dotenv').config();
 
 // Get circuit name from command line
 const circuitName = process.argv[2];
 const dryRun = process.argv.includes('--dry-run');
+const allowInsecureDev = process.argv.includes('--allow-insecure-dev');
 if (!circuitName || circuitName.startsWith('--')) {
-  console.error('Usage: node upload_to_pinata.js <circuit_name> [--dry-run]');
+  console.error('Usage: node upload_to_pinata.js <circuit_name> [--dry-run] [--allow-insecure-dev]');
   console.error('Example: node upload_to_pinata.js opening_proof');
   process.exit(1);
 }
@@ -30,35 +30,30 @@ const buildDir = path.join(__dirname, '../circom-circuits/build', circuitName);
 const ipfsRefsDir = path.join(__dirname, '../src/ipfsrefs');
 const arkDir = path.join(__dirname, '../../groth16-ark');
 
-// File mappings: source file (relative to buildDir, or absolute) -> destination name
+// File mappings: source file (relative to buildDir, or absolute) -> destination name. Everything comes from
+// scripts/build_circuit.sh, so the proving key, verifying key and verifier contract are from the same setup.
 const fileMapping = {
-  'groth16_verifier.sol': 'verifier.sol',
-  'groth16_vkey.json': 'vkey.json',
-  'groth16_pkey.zkey': 'zkey.zkey',
+  [`${circuitName}.sol`]: 'verifier.sol',
   [`${circuitName}_js/${circuitName}.wasm`]: 'wasm.wasm',
-  // arkworks backend. The prover wasm is circuit-independent (same CID for every circuit); it must
-  // come from the same build as the @nihilium/groth16-ark glue bundled into the SDK, so upload
-  // after `npm run build -w @nihilium/groth16-ark` and rebuild the SDK from that same build.
-  'groth16_pkey.arkkey': 'arkkey.arkkey',
+  [`${circuitName}.arkkey`]: 'arkkey.arkkey',
+  [`${circuitName}.arkvk`]: 'arkvk.arkvk',
+  // The prover wasm is circuit-independent (same CID for every circuit). It must come from the same build as the
+  // @nihilium/groth16-ark glue bundled into the SDK, so upload after `npm run build -w @nihilium/groth16-ark` and
+  // rebuild the SDK from that same build.
   [path.join(arkDir, 'pkg-web/groth16_ark_bg.wasm')]: 'ark_prover.wasm',
   [path.join(arkDir, 'pkg-web-mt/groth16_ark_bg.wasm')]: 'ark_prover_mt.wasm',
 };
 
-/**
- * (Re)generates the compressed arkworks proving key from the zkey when it is missing or older:
- * it must be the same key as the zkey/vkey pinned next to it, or its proofs will not verify.
- */
-function ensureArkKey() {
-  const zkey = path.join(buildDir, 'groth16_pkey.zkey');
-  const arkKey = path.join(buildDir, 'groth16_pkey.arkkey');
-  if (!fs.existsSync(zkey)) return;
-  if (fs.existsSync(arkKey) && fs.statSync(arkKey).mtimeMs >= fs.statSync(zkey).mtimeMs) return;
-  const converter = path.join(arkDir, 'target/release/zkey2ark');
-  if (!fs.existsSync(converter)) {
-    console.warn(`Warning: ${converter} not built (npm run build:native -w @nihilium/groth16-ark); skipping arkkey`);
-    return;
-  }
-  console.log(execFileSync(converter, [zkey, arkKey, '--compressed'], { encoding: 'utf8' }).trim() + '\n');
+/** Suite id and INSECURE-DEV flag from the `.arkvk` header: magic(6) | curve(1) | flags(1) | suite u64 LE | ... */
+function readVkHeader() {
+  const vk = fs.readFileSync(path.join(buildDir, `${circuitName}.arkvk`));
+  if (vk.subarray(0, 6).toString('latin1') !== 'ARKVK1') throw new Error('not an .arkvk file');
+  return { insecureDev: (vk[7] & 1) !== 0, suiteId: Number(vk.readBigUInt64LE(8)) };
+}
+
+function activeSuiteId() {
+  const toml = fs.readFileSync(path.join(__dirname, '../../../params/suite.toml'), 'utf8');
+  return Number(/^id\s*=\s*(\d+)/m.exec(toml)[1]);
 }
 
 async function uploadToIPFS(filePath, fileName) {
@@ -103,19 +98,28 @@ async function uploadFiles() {
   console.log(`Uploading circuit files for: ${circuitName}`);
   console.log(`Build directory: ${buildDir}\n`);
 
+  const { insecureDev, suiteId } = readVkHeader();
+  if (suiteId !== activeSuiteId()) {
+    throw new Error(`${circuitName}.arkvk is for suite ${suiteId}, params/suite.toml is suite ${activeSuiteId()}; rebuild with build_circuit.sh`);
+  }
+  if (insecureDev) {
+    console.warn('WARNING: these keys come from `ark-setup dev`: the toxic waste is derivable from a public seed, so anyone');
+    console.warn('can forge proofs. Fine for development and testnets, never for production.');
+    if (!allowInsecureDev && !dryRun) throw new Error('refusing to pin INSECURE-DEV keys without --allow-insecure-dev');
+  }
+
   const results = {
     circuitName: circuitName,
+    suiteId,
+    insecureDevSetup: insecureDev,
     files: {}
   };
-
-  ensureArkKey();
 
   for (const [sourcePattern, destName] of Object.entries(fileMapping)) {
     const sourcePath = path.resolve(buildDir, sourcePattern);
     
     if (!fs.existsSync(sourcePath)) {
-      console.warn(`Warning: File not found: ${sourcePath}`);
-      continue;
+      throw new Error(`missing artifact ${sourcePath} (run scripts/build_circuit.sh ${circuitName} and build @nihilium/groth16-ark)`);
     }
 
     if (dryRun) {

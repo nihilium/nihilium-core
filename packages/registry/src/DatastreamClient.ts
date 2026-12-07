@@ -23,20 +23,12 @@ import {
   Contract,
   ContractTransactionResponse,
 } from "ethers";
-import {
-  buildDatastreamKeyChallenge,
-  generateSchnorrProof,
-  keyId as computeKeyId,
-  isOnCurve,
-  isIdentity,
-} from "./babyjubjub";
-import {
-  deriveSigningPublicKey,
-  deriveSigningKeyScalar,
-} from "@nihilium/zkp-circuits";
+import { keyId as computeKeyId, isValidKey, proveKeyPossession, REGISTRY_KEY_TYPE } from "./keys";
+import { deriveKeypair, deriveSigningPublicKey } from "@nihilium/zkp-circuits";
 import { StakeManager } from "./StakeManager";
 import { datastreamRegistryAbi } from "./abis";
 import type { ProcessorMetadata, PendingRemoval, StakeManagerConfig } from "./types";
+import { waitForState } from "./wait";
 
 // ---------------------------------------------------------------------------
 // Datastream-specific types
@@ -54,8 +46,8 @@ export interface DatastreamConfig {
   ethPrivateKey: string;
 
   /**
-   * Zero or more Baby Jubjub signing private keys (EdDSA, sealing commitments).
-   * Each is a 0x-prefixed 32-byte hex scalar.
+   * Zero or more signing key secrets (Schnorr over Bandersnatch). Each is 0x-prefixed hex
+   * (at least 16 bytes); the key pair is deriveKeypair(secret, "signing").
    */
   signingPrivateKeys: string[];
 
@@ -170,6 +162,7 @@ export class DatastreamClient {
       metadata.tor
     ) as ContractTransactionResponse;
     await tx.wait();
+    await waitForState(async () => await this.contract.isActiveOperator(this._address) as boolean, "DatastreamClient.register");
     this._registered = true;
   }
 
@@ -178,38 +171,34 @@ export class DatastreamClient {
   // -------------------------------------------------------------------------
 
   /**
-   * Add a single Baby Jubjub signing key.
+   * Add a single Bandersnatch signing key, with a proof of possession of its secret scalar.
    * Idempotent — no-op if the key already has a registered owner on-chain.
    *
-   * Derivation: sha512(sk_bytes) + prune + shr3 + BASE8 — matches
-   * @zk-kit/eddsa-poseidon and the EdDSA ZK circuits.
+   * The key pair is `deriveKeypair(secret, "signing")`, the same derivation the datastream server uses.
    *
-   * @param hexPrivateKey  0x-prefixed 32-byte BJJ private key hex string
+   * @param keySecret  0x-prefixed hex key secret (at least 16 bytes)
    */
-  async addKey(hexPrivateKey: string): Promise<void> {
+  async addKey(keySecret: string): Promise<void> {
     this._requireRegistered();
 
-    const [keyX, keyY] = await deriveSigningPublicKey(hexPrivateKey);
-    if (!isOnCurve(keyX, keyY)) {
-      throw new Error("DatastreamClient: derived public key is not on curve");
-    }
-    if (isIdentity(keyX, keyY)) {
-      throw new Error("DatastreamClient: derived public key is identity point");
+    const { privKey, pubKey: [keyX, keyY] } = deriveKeypair(keySecret, "signing");
+    if (!isValidKey(keyX, keyY)) {
+      throw new Error("DatastreamClient: derived public key is not a valid subgroup point");
     }
 
     const id = computeKeyId(keyX, keyY);
     const existing = await this.contract.keys(id) as [bigint, bigint, string, bigint];
     if (existing[2] !== ZeroAddress) return; // already registered (owner != 0)
 
-    const challenge = buildDatastreamKeyChallenge(
-      this._address, keyX, keyY,
-      this.config.contractAddress, this._chainId
-    );
-    const scalar = await deriveSigningKeyScalar(hexPrivateKey);
-    const { Rx, Ry, s } = generateSchnorrProof(scalar, challenge);
+    const p = proveKeyPossession(privKey, {
+      chainId:  this._chainId,
+      registry: this.config.contractAddress,
+      sender:   this._address,
+      keyType:  REGISTRY_KEY_TYPE.Signing,
+    });
 
     const tx: ContractTransactionResponse = await this.contract.addKey(
-      keyX, keyY, Rx, Ry, s
+      keyX, keyY, p.R[0], p.R[1], p.s, p.quarter[0], p.quarter[1]
     ) as ContractTransactionResponse;
     await tx.wait();
   }
@@ -304,12 +293,11 @@ export class DatastreamClient {
 
   /**
    * Derive the signing public key coordinates without touching the network.
-   * Uses the sha512 + prune + shr3 path (matching @zk-kit/eddsa-poseidon).
    */
   async derivePublicKey(
     hexPrivateKey: string
   ): Promise<{ x: bigint; y: bigint; keyId: string }> {
-    const [x, y] = await deriveSigningPublicKey(hexPrivateKey);
+    const [x, y] = deriveSigningPublicKey(hexPrivateKey);
     return { x, y, keyId: computeKeyId(x, y) };
   }
 

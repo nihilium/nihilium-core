@@ -3,10 +3,8 @@ import { expect } from "chai";
 import chai from "chai";
 import chaiAsPromised from "chai-as-promised";
 
-import { ExtPointType } from "@noble/curves/abstract/edwards";
 chai.use(chaiAsPromised);
 
-import {Keypair} from "../src/types/index";
 import {ClientSingleShareSealingProcess} from "../src/lib/client/client_single_share_sealing";
 import {Processor} from "../src/lib/processor/processor";
 // import { assert } from "console";
@@ -21,7 +19,6 @@ import { DataStreamClient } from "../src/lib/data_stream/DataStreamClient";
 import { Signer, ethers } from "ethers";
 import { IDataStreamPersistence } from "../src/lib/persistence/types";
 import { DataStreamFilePersistence } from "../src/lib/persistence/DataStreamFilePersistence";
-import * as zkeddsa from "@zk-kit/eddsa-poseidon";
 
 import { CompiledModule, DefaultAnchoredOpeningProofModule, StandardModuleLibrary } from "../src/lib/unseal_conditions/modules";
 
@@ -32,7 +29,6 @@ import { createRevealOnlyCollection } from "../src/lib/unseal_conditions/templat
 import { NETWORK_IDS } from "../src/static_contracts";
 import { UnsealConditionTemplate } from "../src/lib/unseal_conditions/collections/UnsealConditionTemplate";
 import { NihiliumPaymentProviderClientAPIKEY_DO_NOT_USE } from "../src/lib/client/payments";
-var mimc7contract = require("../contracts/mimc7.json");
 
 
 /*
@@ -79,7 +75,7 @@ describe("Processor-Client intereaction", () => {
     before(async () => {
       //eddsa = await buildEddsa();
       //const deployedContracts = require("../scripts/deployed-contracts-31337.json");
-      const deployedContracts = require("../scripts/deployed-contracts-43113.json");
+      const deployedContracts = require("../scripts/deployed-contracts-421614.json");
       // signers  = (await ethers.getSigners()) as unknown as Signer[];
 
       // openingProofAddress = deployedContracts.validated_sig_he_add;

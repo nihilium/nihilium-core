@@ -1,14 +1,13 @@
 //! Native single-threaded reference benchmark (build without the `parallel` feature).
-//! Usage: bench <zkey|arkkey> <wtns> [iters]   -> prints one JSON line of timings in ms.
-use ark_bn254::Bn254;
+//! Usage: bench <arkkey> <wtns> [iters]   -> prints one JSON line of timings in ms.
 use ark_groth16::{prepare_verifying_key, Groth16};
-use groth16_ark::{prove, read_any_key, wtns::read_wtns, CircomReduction};
+use groth16_ark::{prove, read_ark_key, wtns::read_wtns, Curve};
 use std::time::Instant;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        eprintln!("usage: {} <zkey> <wtns> [iters]", args[0]);
+        eprintln!("usage: {} <arkkey> <wtns> [iters]", args[0]);
         std::process::exit(2);
     }
     let iters: usize = args.get(3).map(|s| s.parse().unwrap()).unwrap_or(10);
@@ -21,7 +20,7 @@ fn main() {
     let wtns_bytes = std::fs::read(&args[2]).expect("read wtns");
 
     let t = Instant::now();
-    let zkey = read_any_key(&zkey_bytes).expect("parse key");
+    let zkey = read_ark_key(&zkey_bytes).expect("parse key");
     let load_ms = t.elapsed().as_secs_f64() * 1e3;
 
     let witness = read_wtns(&wtns_bytes).expect("parse wtns");
@@ -30,7 +29,7 @@ fn main() {
     // warm-up + correctness
     for _ in 0..2 {
         let (proof, public) = prove(&zkey, &witness).expect("prove");
-        assert!(Groth16::<Bn254, CircomReduction>::verify_proof(&pvk, &proof, &public).unwrap());
+        assert!(Groth16::<Curve>::verify_proof(&pvk, &proof, &public).unwrap());
     }
 
     if markers {

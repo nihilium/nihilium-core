@@ -4,7 +4,7 @@ pragma solidity ^0.8.0;
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "./lib/BabyJubJub.sol";
+import "./lib/Bandersnatch.sol";
 import "./Interfaces.sol";
 
 /// @title DatastreamRegistry
@@ -197,7 +197,7 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
         require(!contractRegistered[datastreamContract], "DatastreamRegistry: contract already registered");
         require(gracePeriodSeconds > 0,                   "DatastreamRegistry: grace period must be > 0");
 
-        try IDataStream(datastreamContract).isKnownValueRoot(bytes32(0)) returns (bool) {
+        try IDataStream(datastreamContract).isKnownDualRoot(bytes32(0)) returns (bool) {
             // interface satisfied
         } catch {
             revert("DatastreamRegistry: contract does not implement IDataStream");
@@ -304,32 +304,27 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
     // Key management
     // -------------------------------------------------------------------------
 
-    /// @notice Add a Baby Jubjub signing key.
-    ///
-    ///         Schnorr PoK challenge:
-    ///           keccak256(msg.sender, keyX, keyY, address(this), block.chainid) % BJJ_ORDER
+    /// @notice Signing keys carry key type 1 in the proof-of-possession challenge (as ProcessorRegistry's
+    ///         KeyType.Signing); the registry address in the challenge keeps the two registries apart.
+    uint256 public constant SIGNING_KEY_TYPE = 1;
+
+    /// @notice Add a Bandersnatch signing key with a proof of possession of its secret scalar (see
+    ///         ProcessorRegistry.addKey and crypto-rs `pok`).
     function addKey(
         uint256 keyX,
         uint256 keyY,
         uint256 proofRx,
         uint256 proofRy,
-        uint256 proofS
+        uint256 proofS,
+        uint256 quarterX,
+        uint256 quarterY
     ) external onlyActiveOperator(msg.sender) {
-        require(BabyJubJub.isOnCurve(keyX, keyY),   "DatastreamRegistry: key not on curve");
-        require(!BabyJubJub.isIdentity(keyX, keyY), "DatastreamRegistry: key is identity");
-
         bytes32 keyId = keccak256(abi.encodePacked(keyX, keyY));
         require(!keyRegistered[keyId], "DatastreamRegistry: key already registered");
-
-        uint256 challenge = BabyJubJub.hashToScalar(
-            keccak256(abi.encodePacked(
-                msg.sender, keyX, keyY,
-                address(this),
-                block.chainid
-            ))
-        );
         require(
-            BabyJubJub.verifySchnorr(keyX, keyY, proofRx, proofRy, proofS, challenge),
+            Bandersnatch.verifyPoK(
+                msg.sender, SIGNING_KEY_TYPE, keyX, keyY, proofRx, proofRy, proofS, quarterX, quarterY
+            ),
             "DatastreamRegistry: invalid key PoK"
         );
 

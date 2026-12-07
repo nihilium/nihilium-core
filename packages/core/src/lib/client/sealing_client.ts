@@ -421,7 +421,7 @@ export class NihiliumSealingClient {
                 rec.phase = ProcessorSealPhase.Posting;
                 await this.persist();
             }
-            const raw = await proc.post_commitment_request(false); // PAID POST — no ZK proof yet
+            const raw = await proc.post_commitment_request(); // PAID POST — no ZK proof yet
             rec.raw_response = raw;
             rec.phase = ProcessorSealPhase.Responded;
             await this.persist(); // persisted BEFORE the crash-prone ZK proof
@@ -453,9 +453,9 @@ export class NihiliumSealingClient {
         if (this.state!.fdt_seal) {
             return;
         }
-        const pubKeys = this.state!.per_processor.map((r) => {
+        const pubKeys = this.state!.per_processor.map((r): cryptoTools.Point => {
             const cpk = r.storage_package!.private_package.constructed_public_key;
-            return cryptoTools.coordinatesToExtPointBigint(BigInt(cpk[0]), BigInt(cpk[1]));
+            return [BigInt(cpk[0]), BigInt(cpk[1])];
         });
         this.emitProgress(SealProgressStage.ThresholdExpansion, {
             combinations: binomial(pubKeys.length, this.threshold),

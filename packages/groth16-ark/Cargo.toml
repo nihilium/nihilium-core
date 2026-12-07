@@ -1,17 +1,42 @@
 [package]
 name = "groth16-ark"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["Nihilium Team"]
-description = "arkworks Groth16 prover for snarkjs/circom artifacts (zkey + wtns), for wasm and native"
+description = "arkworks Groth16 toolchain on BLS12-381 for circom circuits: r1cs import, setup, proving, verification, EIP-2537 proof codec, Solidity verifier generation"
 license = "MIT"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
-name = "zkey2ark"
-path = "src/bin/zkey2ark.rs"
+name = "ark-setup"
+path = "src/bin/ark-setup.rs"
+required-features = ["native"]
+
+[[bin]]
+name = "ark-ceremony"
+path = "src/bin/ark-ceremony.rs"
+required-features = ["native"]
+
+[[bin]]
+name = "vk2sol"
+path = "src/bin/vk2sol.rs"
+required-features = ["native"]
+
+[[bin]]
+name = "ark-prove"
+path = "src/bin/ark-prove.rs"
+required-features = ["native"]
+
+[[bin]]
+name = "ark-verify"
+path = "src/bin/ark-verify.rs"
+required-features = ["native"]
+
+[[bin]]
+name = "r1cs-check"
+path = "src/bin/r1cs-check.rs"
 required-features = ["native"]
 
 [[bin]]
@@ -20,7 +45,10 @@ path = "src/bin/bench.rs"
 required-features = ["native"]
 
 [features]
-default = []
+default = ["wasm-bindings"]
+# The ArkProver / verifyProof wasm exports. Libraries embedding groth16-ark in their own wasm (crypto-rs) turn the
+# default features off so they do not re-export the prover.
+wasm-bindings = []
 # Multi-threaded MSM/FFT via rayon. Off by default: the experiment is single-threaded,
 # and plain wasm32 has no threads.
 parallel = ["dep:rayon", "ark-groth16/parallel", "ark-ec/parallel", "ark-ff/parallel", "ark-poly/parallel", "ark-std/parallel"]
@@ -28,16 +56,16 @@ native = []
 # Browser multi-threading: rayon over Web Workers + SharedArrayBuffer. Needs nightly
 # (build-std with atomics) and a cross-origin-isolated page; see package.json build:web-mt.
 wasm-threads = ["parallel", "dep:wasm-bindgen-rayon"]
-# ArkProver.proveWithRandomness (fixed r, s) for bit-exact comparison with snarkjs. Node build
-# only (tests/benches); never in the browser builds, since reusing r, s leaks the witness.
+# ArkProver.proveWithRandomness (fixed r, s) for bit-exact comparison between the wasm and native
+# provers. Node build only (tests/benches); never in the browser builds: reusing r, s leaks the witness.
 fixed-randomness = []
 
 [dependencies]
-ark-bn254 = "0.5"
+ark-bls12-381 = { version = "0.5", default-features = false, features = ["curve"] }
 ark-ec = { version = "0.5", default-features = false }
 ark-ff = { version = "0.5", default-features = false }
 ark-poly = { version = "0.5", default-features = false }
-ark-serialize = { version = "0.5", default-features = false }
+ark-serialize = { version = "0.5", default-features = false, features = ["derive"] }
 ark-std = { version = "0.5", default-features = false, features = ["std"] }
 ark-relations = { version = "0.5", default-features = false }
 ark-groth16 = { version = "0.5", default-features = false }
@@ -45,6 +73,9 @@ rand = { version = "0.8", default-features = false, features = ["std", "getrando
 byteorder = "1.4"
 num-bigint = "0.4"
 serde_json = "1.0"
+rand_chacha = "0.3"
+sha2 = "0.10"
+hex = "0.4"
 wasm-bindgen = "0.2"
 rayon = { version = "1", optional = true }
 
@@ -56,8 +87,3 @@ wasm-bindgen-rayon = { version = "1.3", optional = true }
 # always passes the prover wasm explicitly (fetched from IPFS), so bundlers emit no wasm asset.
 [package.metadata.wasm-pack.profile.release.wasm-bindgen]
 omit-default-module-path = true
-
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1

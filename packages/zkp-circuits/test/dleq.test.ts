@@ -1,137 +1,93 @@
 import { expect } from "chai";
-import { babyJub, PubKey } from "../src/utils/types";
-import { generateRandom248BitNumber } from "../src/utils/tools";
-import {
-  provePartialDecryption,
-  attributePartialDecryption,
-  attributeCombinedPartial,
-  serializePartial,
-  deserializePartial,
-  AttributablePartial,
-} from "../src/utils/dleq";
+import { generateRandom248BitNumber, mulBase, mulPoint, addPoints, pointToHex, type Point } from "../src/utils/tools";
+import { provePartialDecryption, attributePartialDecryption, attributeCombinedPartial, type SerializedPartial } from "../src/utils/dleq";
 
-const G = babyJub.BASE;
+const rand = () => generateRandom248BitNumber();
 
-describe("DLEQ partial-decryption attribution", () => {
-  describe("single-key partial", () => {
-    let sk: bigint;
-    let pk: PubKey;
-    let ek: PubKey;
-    let partial: AttributablePartial;
+describe("DLEQ partial-decryption attribution (crypto-rs)", () => {
+    describe("single-key partial", () => {
+        let sk: bigint, pk: Point, ek: Point, partial: SerializedPartial;
 
-    beforeEach(() => {
-      sk = generateRandom248BitNumber();
-      pk = G.multiply(sk);
-      ek = G.multiply(generateRandom248BitNumber()); // ciphertext ephemeral r·G
-      partial = provePartialDecryption(sk, ek);
+        beforeEach(() => {
+            sk = rand();
+            pk = mulBase(sk);
+            ek = mulBase(rand()); // a ciphertext ephemeral r·G
+            partial = provePartialDecryption(sk, ek);
+        });
+
+        it("attributes an honest partial to its public key, and D = sk·ek", () => {
+            expect(attributePartialDecryption(pk, ek, partial)).to.equal(true);
+            expect(partial.D).to.equal(pointToHex(mulPoint(ek, sk)));
+        });
+
+        it("rejects a wrong public key or a wrong ephemeral", () => {
+            expect(attributePartialDecryption(mulBase(rand()), ek, partial)).to.equal(false);
+            expect(attributePartialDecryption(pk, mulBase(rand()), partial)).to.equal(false);
+        });
+
+        it("rejects a tampered D, c or z, and malformed fields", () => {
+            expect(attributePartialDecryption(pk, ek, { ...partial, D: pointToHex(mulPoint(ek, rand())) })).to.equal(false);
+            expect(attributePartialDecryption(pk, ek, { ...partial, z: (BigInt(partial.z) + 1n).toString() })).to.equal(false);
+            expect(attributePartialDecryption(pk, ek, { ...partial, c: (BigInt(partial.c) + 1n).toString() })).to.equal(false);
+            expect(attributePartialDecryption(pk, ek, { ...partial, D: "0x1234" })).to.equal(false);
+        });
+
+        it("survives a JSON round trip", () => {
+            expect(attributePartialDecryption(pk, ek, JSON.parse(JSON.stringify(partial)))).to.equal(true);
+        });
     });
 
-    it("attributes an honest partial to its public key", () => {
-      expect(attributePartialDecryption(pk, ek, partial)).to.be.true;
+    describe('composite "4 and 1" partial (a lane combining 5 keys)', () => {
+        let sks: bigint[], pks: Point[], ek: Point, S: Point, pk4: Point;
+        let partial4: SerializedPartial, partial1: SerializedPartial;
+
+        before(() => {
+            sks = Array.from({ length: 5 }, rand);
+            pks = sks.map(mulBase);
+            const r = rand();
+            ek = mulBase(r);
+            S = mulPoint(pks.reduce(addPoints), r);
+            pk4 = pks.slice(0, 4).reduce(addPoints);
+            partial4 = provePartialDecryption(sks[0] + sks[1] + sks[2] + sks[3], ek);
+            partial1 = provePartialDecryption(sks[4], ek);
+        });
+
+        it("attributes each partial to its key set, and not to the other", () => {
+            expect(attributePartialDecryption(pk4, ek, partial4)).to.equal(true);
+            expect(attributePartialDecryption(pks[4], ek, partial1)).to.equal(true);
+            expect(attributePartialDecryption(pks[4], ek, partial4)).to.equal(false);
+            expect(attributePartialDecryption(pk4, ek, partial1)).to.equal(false);
+        });
+
+        it("the two partials add up to the full shared secret", () => {
+            const D4 = mulPoint(ek, sks[0] + sks[1] + sks[2] + sks[3]);
+            expect(pointToHex(addPoints(D4, mulPoint(ek, sks[4])))).to.equal(pointToHex(S));
+            expect(partial4.D).to.equal(pointToHex(D4));
+        });
     });
 
-    it("produces D = sk·ek", () => {
-      expect(partial.D.equals(ek.multiply(sk))).to.be.true;
+    describe("recovering which subset produced a combined partial", () => {
+        let sks: bigint[], pks: Point[], ek: Point;
+
+        beforeEach(() => {
+            sks = Array.from({ length: 5 }, rand);
+            pks = sks.map(mulBase);
+            ek = mulBase(rand());
+        });
+
+        it("recovers the exact subset", () => {
+            const subset = [0, 2, 4];
+            const partial = provePartialDecryption(subset.reduce((a, i) => a + sks[i], 0n), ek);
+            expect(attributeCombinedPartial(pks, ek, partial)).to.deep.equal(subset);
+        });
+
+        it("attributes a single-key partial to one operator", () => {
+            expect(attributeCombinedPartial(pks, ek, provePartialDecryption(sks[1], ek))).to.deep.equal([1]);
+        });
+
+        it("returns null for a partial masked with a non-registered key, and refuses too many candidates", () => {
+            expect(attributeCombinedPartial(pks, ek, provePartialDecryption(sks[0] + sks[3] + rand(), ek))).to.equal(null);
+            expect(() => attributeCombinedPartial(pks, ek, provePartialDecryption(sks[0], ek), 1, 4)).to.throw(/max_candidates/);
+        });
     });
-
-    it("rejects a wrong public key", () => {
-      const otherPk = G.multiply(generateRandom248BitNumber());
-      expect(attributePartialDecryption(otherPk, ek, partial)).to.be.false;
-    });
-
-    it("rejects a wrong ephemeral", () => {
-      const otherEk = G.multiply(generateRandom248BitNumber());
-      expect(attributePartialDecryption(pk, otherEk, partial)).to.be.false;
-    });
-
-    it("rejects a tampered D", () => {
-      const tampered = { ...partial, D: ek.multiply(generateRandom248BitNumber()) };
-      expect(attributePartialDecryption(pk, ek, tampered)).to.be.false;
-    });
-
-    it("rejects a tampered proof", () => {
-      const tampered = { ...partial, proof: { ...partial.proof, z: partial.proof.z + 1n } };
-      expect(attributePartialDecryption(pk, ek, tampered)).to.be.false;
-    });
-
-    it("survives a serialisation round-trip", () => {
-      const roundTripped = deserializePartial(serializePartial(partial));
-      expect(attributePartialDecryption(pk, ek, roundTripped)).to.be.true;
-    });
-  });
-
-  describe('composite "4 and 1" partial (lane combines 5 keys)', () => {
-    // A ciphertext under pk_combo = pk_1 + ... + pk_5; shared secret S = Σ sk_i·ek.
-    // One party strips 4 layers, another does the remaining 1.
-    let pks: PubKey[];
-    let ek: PubKey;
-    let S: PubKey;
-    let pk4: PubKey;
-    let partial4: AttributablePartial; // D4 = (sk_1+..+sk_4)·ek
-    let partial1: AttributablePartial; // D1 = sk_5·ek
-
-    before(() => {
-      const sks = Array.from({ length: 5 }, () => generateRandom248BitNumber());
-      pks = sks.map((sk) => G.multiply(sk));
-      const pkCombo = pks.reduce((a, b) => a.add(b));
-
-      const r = generateRandom248BitNumber();
-      ek = G.multiply(r);
-      S = pkCombo.multiply(r);
-
-      pk4 = pks[0].add(pks[1]).add(pks[2]).add(pks[3]);
-      partial4 = provePartialDecryption(sks[0] + sks[1] + sks[2] + sks[3], ek);
-      partial1 = provePartialDecryption(sks[4], ek);
-    });
-
-    it("attributes the 4-combined partial to the sum of those 4 keys", () => {
-      expect(attributePartialDecryption(pk4, ek, partial4)).to.be.true;
-    });
-
-    it("attributes the remaining 1-key partial to that operator", () => {
-      expect(attributePartialDecryption(pks[4], ek, partial1)).to.be.true;
-    });
-
-    it("reconstructs the full shared secret from the two partials", () => {
-      expect(partial4.D.add(partial1.D).equals(S)).to.be.true;
-    });
-
-    it("does not cross-attribute a partial to the wrong key set", () => {
-      expect(attributePartialDecryption(pks[4], ek, partial4)).to.be.false;
-      expect(attributePartialDecryption(pk4, ek, partial1)).to.be.false;
-    });
-  });
-
-  describe("recovering which subset produced a combined partial", () => {
-    let sks: bigint[];
-    let pks: PubKey[];
-    let ek: PubKey;
-
-    beforeEach(() => {
-      sks = Array.from({ length: 5 }, () => generateRandom248BitNumber());
-      pks = sks.map((sk) => G.multiply(sk));
-      ek = G.multiply(generateRandom248BitNumber());
-    });
-
-    it("recovers the exact subset that produced the partial", () => {
-      const trueSubset = [0, 2, 4];
-      const x = trueSubset.reduce((acc, i) => acc + sks[i], 0n);
-      const partial = provePartialDecryption(x, ek);
-
-      const found = attributeCombinedPartial(pks, ek, partial);
-      expect(found).to.not.be.null;
-      expect(found!.slice().sort((a, b) => a - b)).to.deep.equal(trueSubset);
-    });
-
-    it("attributes a single-key partial to one operator", () => {
-      const partial = provePartialDecryption(sks[1], ek);
-      expect(attributeCombinedPartial(pks, ek, partial)).to.deep.equal([1]);
-    });
-
-    it("returns null for a partial masked with a non-registered key", () => {
-      const foreign = generateRandom248BitNumber();
-      const masked = provePartialDecryption(sks[0] + sks[3] + foreign, ek);
-      expect(attributeCombinedPartial(pks, ek, masked)).to.be.null;
-    });
-  });
 });

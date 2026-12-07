@@ -21,7 +21,7 @@ describe("vault crypto", () => {
 
     it("derives the public key as sk * G", () => {
         const { privateKey, publicKey } = generateVaultKeypair();
-        const [x, y] = cryptoTools.privateScalarToPubKey(privateKey);
+        const [x, y] = cryptoTools.mulBase(privateKey);
         expect(BigInt(publicKey.x)).to.equal(BigInt(x));
         expect(BigInt(publicKey.y)).to.equal(BigInt(y));
         // Same scalar, same key — this is what lets a recovered secret be checked against a seal.
@@ -34,7 +34,7 @@ describe("vault crypto", () => {
         expect(await decryptFromVaultToString(privateKey, blob)).to.equal("hunter2");
     });
 
-    it("round trips data well beyond the 32-byte limit of the raw ECC helper", async () => {
+    it("round trips long data", async () => {
         const { privateKey, publicKey } = generateVaultKeypair();
         const long = "x".repeat(10_000);
         const blob = await encryptForVault(publicKey, long);
@@ -57,7 +57,7 @@ describe("vault crypto", () => {
         const a = await encryptForVault(publicKey, "same plaintext");
         const b = await encryptForVault(publicKey, "same plaintext");
         expect(a.R.x).to.not.equal(b.R.x);
-        expect(a.ciphertext).to.not.equal(b.ciphertext);
+        expect(a.ct).to.not.equal(b.ct);
     });
 
     it("refuses the wrong vault key instead of returning garbage", async () => {
@@ -70,9 +70,18 @@ describe("vault crypto", () => {
     it("refuses a tampered ciphertext", async () => {
         const { privateKey, publicKey } = generateVaultKeypair();
         const blob = await encryptForVault(publicKey, "integrity matters");
-        const flipped = blob.ciphertext.slice(0, -1) + (blob.ciphertext.endsWith("0") ? "1" : "0");
-        await expect(decryptFromVault(privateKey, { ...blob, ciphertext: flipped }))
+        const flipped = blob.ct.slice(0, -1) + (blob.ct.endsWith("0") ? "1" : "0");
+        await expect(decryptFromVault(privateKey, { ...blob, ct: flipped }))
             .to.be.rejectedWith(/does not belong|modified/);
+    });
+
+    it("uses the Bandersnatch ECIES and refuses keys outside the prime-order subgroup", async () => {
+        const { publicKey } = generateVaultKeypair();
+        const blob = await encryptForVault(publicKey, "x");
+        expect(blob.alg).to.equal("ECIES-BANDERSNATCH-HKDF256-AES256GCM");
+        // P + T (T = (0, -1), the 2-torsion point) is on the curve but outside the subgroup.
+        const plusT = { x: "0x" + (cryptoTools.FIELD_MODULUS - BigInt(publicKey.x)).toString(16), y: "0x" + (cryptoTools.FIELD_MODULUS - BigInt(publicKey.y)).toString(16) };
+        await expect(encryptForVault(plusT, "x")).to.be.rejected;
     });
 
     it("rejects an unknown algorithm tag", async () => {

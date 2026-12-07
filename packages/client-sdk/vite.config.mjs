@@ -43,8 +43,8 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
-      // poseidon-lite stays external (a declared runtime dep) so cryptoTools.poseidonTools
-      // keeps its value namespace; everything else is inlined for a standalone tarball.
+      // poseidon-lite (BN254 Poseidon for the ZKEmail email hash; a declared runtime dep) stays
+      // external; everything else is inlined for a standalone tarball.
       // @nihilium/groth16-ark (the arkworks prover glue; its wasm comes from IPFS) stays external
       // too: its multi-thread glue spawns a worker via new URL(..., import.meta.url), which only
       // the consuming app's bundler can resolve -- once bundled here, the reference is unusable.

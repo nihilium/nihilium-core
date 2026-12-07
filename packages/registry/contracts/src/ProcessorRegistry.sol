@@ -4,7 +4,7 @@ pragma solidity ^0.8.0;
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "./lib/BabyJubJub.sol";
+import "./lib/Bandersnatch.sol";
 import "./Interfaces.sol";
 
 /// @title ProcessorRegistry
@@ -31,10 +31,10 @@ import "./Interfaces.sol";
 ///
 ///         Key management
 ///         ──────────────
-///         Each processor may register any number of Baby Jubjub key pairs,
-///         identified by `keccak256(keyX, keyY)`.  Keys are HE (ECElGamal,
-///         used in composite-key sealing §6.2) or Signing (EdDSA, sealing
-///         commitments §6.4).  Any key may be deactivated by its owner; the
+///         Each processor may register any number of Bandersnatch keys
+///         (prime-order subgroup), identified by `keccak256(keyX, keyY)`.
+///         Keys are HE (ElGamal, used in composite-key sealing §6.2) or
+///         Signing (Schnorr, sealing commitments §6.4).  Any key may be deactivated by its owner; the
 ///         deactivation timestamp is stored but the key ID is never removed.
 contract ProcessorRegistry is ReentrancyGuard, IProcessorRegistry {
     using SafeERC20 for IERC20;
@@ -309,21 +309,12 @@ contract ProcessorRegistry is ReentrancyGuard, IProcessorRegistry {
     // Key management
     // -------------------------------------------------------------------------
 
-    /// @notice Add a Baby Jubjub key pair to the caller's processor record.
+    /// @notice Add a Bandersnatch key to the caller's processor record, with a proof of possession of its
+    ///         secret scalar. No secret material goes on-chain.
     ///
-    ///         Schnorr proof-of-knowledge — challenge:
-    ///           HE keys:
-    ///             keccak256(msg.sender, keyX, keyY, uint256(keyType),
-    ///                       address(this), block.chainid) % BJJ_ORDER
-    ///             Pass `keyMaterial = 0`.
-    ///
-    ///           Signing keys:
-    ///             keccak256(msg.sender, keyX, keyY, uint256(keyType), keyMaterial,
-    ///                       address(this), block.chainid) % BJJ_ORDER
-    ///             `keyMaterial` is the uint256 value of the env secret hex string
-    ///             (leading zero bytes in hex are not distinguished from the integer).
-    ///             Off-chain, keyX/keyY and the PoK scalar use the EdDSA derivation;
-    ///             only the Schnorr challenge binds keyMaterial.
+    ///         The proof (crypto-rs `pok`; proveKeyPossession in the registry TS package) is a Schnorr proof
+    ///         (R, s) with challenge c = wide-keccak(TAG, SUITE_ID, chainid, this registry, msg.sender, keyType,
+    ///         key, R) mod r, and Q with 4·Q == key, which shows the key is in the prime-order subgroup.
     function addKey(
         uint256 keyX,
         uint256 keyY,
@@ -331,36 +322,15 @@ contract ProcessorRegistry is ReentrancyGuard, IProcessorRegistry {
         uint256 proofRx,
         uint256 proofRy,
         uint256 proofS,
-        uint256 keyMaterial
+        uint256 quarterX,
+        uint256 quarterY
     ) external onlyActiveProcessor(msg.sender) {
-        require(BabyJubJub.isOnCurve(keyX, keyY),   "ProcessorRegistry: key not on curve");
-        require(!BabyJubJub.isIdentity(keyX, keyY), "ProcessorRegistry: key is identity");
-
         bytes32 keyId = keccak256(abi.encodePacked(keyX, keyY));
         require(!keyRegistered[keyId], "ProcessorRegistry: key already registered");
-
-        if (keyType == KeyType.HE) {
-            require(keyMaterial == 0, "ProcessorRegistry: HE keys must pass keyMaterial=0");
-        }
-
-        bytes32 challengeDigest = keyType == KeyType.Signing
-            ? keccak256(abi.encodePacked(
-                msg.sender, keyX, keyY,
-                uint256(keyType),
-                keyMaterial,
-                address(this),
-                block.chainid
-            ))
-            : keccak256(abi.encodePacked(
-                msg.sender, keyX, keyY,
-                uint256(keyType),
-                address(this),
-                block.chainid
-            ));
-
-        uint256 challenge = BabyJubJub.hashToScalar(challengeDigest);
         require(
-            BabyJubJub.verifySchnorr(keyX, keyY, proofRx, proofRy, proofS, challenge),
+            Bandersnatch.verifyPoK(
+                msg.sender, uint256(keyType), keyX, keyY, proofRx, proofRy, proofS, quarterX, quarterY
+            ),
             "ProcessorRegistry: invalid key PoK"
         );
 
@@ -543,17 +513,6 @@ contract ProcessorRegistry is ReentrancyGuard, IProcessorRegistry {
 
     function getProcessorKeys(address processor) external view returns (bytes32[] memory) {
         return processorKeys[processor];
-    }
-
-    /// @notice Preview Signing public-key coordinates from env secret material.
-    ///         `secretMaterial` is the uint256 value of the 0x-prefixed hex secret;
-    ///         leading zero nybbles in hex are not distinguished from the integer.
-    function previewSigningPublicKey(uint256 secretMaterial)
-        external
-        view
-        returns (uint256 x, uint256 y)
-    {
-        return BabyJubJub.deriveSigningPublicKey(secretMaterial);
     }
 
     /// @notice Timestamp after which a pending removal can be finalised.

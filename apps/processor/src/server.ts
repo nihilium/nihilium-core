@@ -2,8 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { router as apiRouter } from './routes/api';
-import { Processor, deployedProtocolContracts, NETWORK_IDS, createRpcProvider, parseRpcEndpoints } from '@nihilium/core';
-import { ORDER } from '@nihilium/registry';
+import { Processor, deployedProtocolContracts, NETWORK_IDS, createRpcProvider, parseRpcEndpoints, cryptoTools } from '@nihilium/core';
 import { buildPaymentVerifier } from './payment';
 //Only for debugging purposes
 //import { Processor, deployedProtocolContracts, NETWORK_IDS } from '../../../packages/privacy-lib/src/index';
@@ -16,28 +15,26 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Ensures a Baby Jubjub private key is a valid scalar in the base-point
-// subgroup: 1 <= key < ORDER (ORDER is the prime subgroup order from
-// @nihilium/registry). Throws with the env var name/index on failure.
-function assertWithinBjjOrder(key: string, label: string): void {
-  let scalar: bigint;
-  try {
-    scalar = BigInt(key.startsWith('0x') ? key : `0x${key}`);
-  } catch {
-    throw new Error(`${label} is not a valid hex private key.`);
+// Processor key secrets: hex strings of at least 16 bytes (32 recommended) from which the Bandersnatch
+// signing and HE keys are derived (HKDF-SHA512, reduced mod the subgroup order; see crypto-rs `keys`).
+// Throws with the env var name/index on failure.
+function assertValidKeySecret(secret: string, label: string, purpose: 'signing' | 'he'): void {
+  const hex = secret.startsWith('0x') ? secret.slice(2) : secret;
+  if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length % 2 !== 0) {
+    throw new Error(`${label} is not a hex string.`);
   }
-  if (scalar <= 0n || scalar >= ORDER) {
-    throw new Error(
-      `${label} is out of range: Baby Jubjub private keys must satisfy 1 <= key < ${ORDER}.`
-    );
+  try {
+    cryptoTools.deriveKeypair('0x' + hex, purpose);
+  } catch (e) {
+    throw new Error(`${label} is not a valid key secret: ${(e as Error).message}`);
   }
 }
 
-// Parses a comma-separated list of BJJ keys, validating every entry against the
-// subgroup order. registry-manager stores these as lists; the node uses the first.
-function parseBjjKeyList(raw: string | undefined, label: string): string[] {
+// Parses a comma-separated list of key secrets, validating every entry. registry-manager stores these
+// as lists; the node uses the first.
+function parseKeySecretList(raw: string | undefined, label: string, purpose: 'signing' | 'he'): string[] {
   const keys = (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  keys.forEach((key, i) => assertWithinBjjOrder(key, `${label}[${i}]`));
+  keys.forEach((key, i) => assertValidKeySecret(key, `${label}[${i}]`, purpose));
   return keys;
 }
 
@@ -45,8 +42,8 @@ async function main() {
   // Unified env names (PROCESSOR_*), shared with registry-manager. No legacy
   // fallbacks: the process fails if the expected variable is not set.
   const envProcessorPrivateKey = process.env.PROCESSOR_PRIVATE_KEY;
-  const signingKeys = parseBjjKeyList(process.env.PROCESSOR_SIGNING_PRIVATE_KEYS, 'PROCESSOR_SIGNING_PRIVATE_KEYS');
-  const heKeys = parseBjjKeyList(process.env.PROCESSOR_HE_PRIVATE_KEYS, 'PROCESSOR_HE_PRIVATE_KEYS');
+  const signingKeys = parseKeySecretList(process.env.PROCESSOR_SIGNING_PRIVATE_KEYS, 'PROCESSOR_SIGNING_PRIVATE_KEYS', 'signing');
+  const heKeys = parseKeySecretList(process.env.PROCESSOR_HE_PRIVATE_KEYS, 'PROCESSOR_HE_PRIVATE_KEYS', 'he');
   const envSigningPrivateKey = signingKeys[0];
   const envHePrivateKey = heKeys[0];
 
@@ -113,9 +110,9 @@ async function main() {
       throw new Error("Missing required configuration: private key, contract address, or RPC URL.");
   }
 
-  // Validate the resolved BJJ keys (covers keys supplied via CLI, not just env).
-  assertWithinBjjOrder(privateKey, 'processor signing private key');
-  assertWithinBjjOrder(privateKeyHE, 'processor HE private key');
+  // Validate the resolved key secrets (covers secrets supplied via CLI, not just env).
+  assertValidKeySecret(privateKey, 'processor signing key secret', 'signing');
+  assertValidKeySecret(privateKeyHE, 'processor HE key secret', 'he');
 
   console.log(chainId, rpcUrls.join(','), contractAddress);
 

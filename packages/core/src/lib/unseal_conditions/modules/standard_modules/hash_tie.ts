@@ -9,7 +9,7 @@ import { UnsealOpeningProof } from "../../proofs/lib/000_unseal_opening_proof";
 import { KeccakTreeEntryProof } from "../../proofs/lib/003_keccak_tree_entry";
 import { ProofPath } from "fixed-merkle-tree";
 import { ProcessorEndpoint } from "../../../../types/protocol/common";
-import { createMimcMerkelTree, toPaddedHex, keccakTreeHasher } from "../../../utils";
+import { toPaddedHex, keccakTreeHasher } from "../../../utils";
 import { hexToBytes } from "@noble/hashes/utils";
 import { IOMap, ModuleEdge, ModuleEdgeInput, ModuleNode, ModuleProof, ProofProductionContext, UnsealConditionModule } from "../types";
 import { UnsealConditionProof } from "../../proofs/types";
@@ -82,7 +82,7 @@ export class HashTieModule extends UnsealConditionModule {
                 description: "The hash that is tied to the value",
                 proof_key: hash_tie_proof_id,
                 signal_key: "tied_hash",
-                // poseidon1 of the preimage, and the application picks one preimage per recovery, so
+                // A hash of the preimage, and the application picks one preimage per recovery, so
                 // this is the same for every processor whatever the tied value is. Without this,
                 // ZKEmailModule -- which binds its subject_value here -- would be reclassified
                 // per-processor and its one shared proof would become k.

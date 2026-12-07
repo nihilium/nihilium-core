@@ -1,17 +1,17 @@
 /**
  * Key generation
  *
- * Mints fresh Baby Jubjub private keys for the processor's homomorphic
- * encryption (ECElGamal) keys, using the same 248-bit RNG the protocol uses
- * everywhere else (`cryptoTools.generateRandom248BitNumber`). Staying at 248
- * bits keeps every scalar comfortably inside the BN254 field, so a generated
- * key is safe to feed to the circuits as-is.
+ * Mints fresh key secrets for the processor's Bandersnatch keys: 32 random
+ * bytes each, from which the HE (ElGamal) and Schnorr signing keys are derived
+ * (HKDF-SHA512 with a per-purpose tag, reduced mod the subgroup order; see
+ * crypto-rs `keys`). The processor derives the same keys from the same secret.
  *
  * Pure functions — no terminal I/O. Secrets are returned to the caller, which
  * is responsible for routing them to the clipboard or a file, never to stdout.
  */
 
-import { cryptoTools, deriveHEPublicKey } from "@nihilium/zkp-circuits";
+import { deriveHEPublicKey } from "@nihilium/zkp-circuits";
+import { randomBytes } from "node:crypto";
 import { keyId as computeKeyId } from "@nihilium/registry";
 import { writeFileSync } from "node:fs";
 
@@ -24,25 +24,25 @@ export interface GeneratedKey {
   keyId:      string;
 }
 
-/** Render a 248-bit scalar as a full-width 32-byte hex string. */
-function toHex32(value: bigint): string {
-  return "0x" + value.toString(16).padStart(64, "0");
+/** A fresh 32-byte key secret, 0x-prefixed. */
+function newSecret(): string {
+  return "0x" + randomBytes(32).toString("hex");
 }
 
-/** Generate one HE (ECElGamal) keypair and derive its public coordinates. */
+/** Generate one HE (ElGamal) key secret and derive its public coordinates. */
 export function generateHEKey(): GeneratedKey {
-  const privateKey = toHex32(cryptoTools.generateRandom248BitNumber());
+  const privateKey = newSecret();
   const [x, y] = deriveHEPublicKey(privateKey);
   return { privateKey, x, y, keyId: computeKeyId(x, y) };
 }
 
 /**
- * Generate one raw Baby Jubjub private scalar (248-bit, 0x-padded to 32 bytes),
- * suitable for use as an EdDSA signing private key. Only the secret is returned;
- * the public key is derived downstream (see cryptoTools.deriveSigningPublicKey).
+ * Generate one signing key secret (32 bytes, 0x-prefixed) for the Schnorr
+ * signing key. Only the secret is returned; the public key is derived
+ * downstream (see cryptoTools.deriveSigningPublicKey).
  */
 export function generateSigningPrivateKey(): string {
-  return toHex32(cryptoTools.generateRandom248BitNumber());
+  return newSecret();
 }
 
 export function generateHEKeys(count: number): GeneratedKey[] {

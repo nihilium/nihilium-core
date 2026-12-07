@@ -13,10 +13,6 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-// "avax-testnet": {
-//         "url": "https://api.avax-test.network/ext/bc/C/rpc",
-//         "chainId": 43113
-//     }    
 
 async function main() {
     // Unified env names (DATASTREAM_*) shared with registry-manager. No legacy

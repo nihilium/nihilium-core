@@ -3,7 +3,6 @@
 /* eslint-disable */
 import type {
   BaseContract,
-  BigNumberish,
   BytesLike,
   FunctionFragment,
   Result,
@@ -21,27 +20,31 @@ import type {
 } from "../../common";
 
 export interface Opening_proofInterface extends Interface {
-  getFunction(nameOrSignature: "verify" | "verifyProof"): FunctionFragment;
+  getFunction(
+    nameOrSignature: "INSECURE_DEV_SETUP" | "NUM_PUBLIC" | "SUITE_ID" | "verify"
+  ): FunctionFragment;
 
+  encodeFunctionData(
+    functionFragment: "INSECURE_DEV_SETUP",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "NUM_PUBLIC",
+    values?: undefined
+  ): string;
+  encodeFunctionData(functionFragment: "SUITE_ID", values?: undefined): string;
   encodeFunctionData(
     functionFragment: "verify",
     values: [BytesLike, BytesLike[]]
   ): string;
-  encodeFunctionData(
-    functionFragment: "verifyProof",
-    values: [
-      [BigNumberish, BigNumberish],
-      [[BigNumberish, BigNumberish], [BigNumberish, BigNumberish]],
-      [BigNumberish, BigNumberish],
-      BigNumberish[]
-    ]
-  ): string;
 
-  decodeFunctionResult(functionFragment: "verify", data: BytesLike): Result;
   decodeFunctionResult(
-    functionFragment: "verifyProof",
+    functionFragment: "INSECURE_DEV_SETUP",
     data: BytesLike
   ): Result;
+  decodeFunctionResult(functionFragment: "NUM_PUBLIC", data: BytesLike): Result;
+  decodeFunctionResult(functionFragment: "SUITE_ID", data: BytesLike): Result;
+  decodeFunctionResult(functionFragment: "verify", data: BytesLike): Result;
 }
 
 export interface Opening_proof extends BaseContract {
@@ -87,19 +90,14 @@ export interface Opening_proof extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
-  verify: TypedContractMethod<
-    [_proof: BytesLike, _publicInputs: BytesLike[]],
-    [boolean],
-    "view"
-  >;
+  INSECURE_DEV_SETUP: TypedContractMethod<[], [boolean], "view">;
 
-  verifyProof: TypedContractMethod<
-    [
-      _pA: [BigNumberish, BigNumberish],
-      _pB: [[BigNumberish, BigNumberish], [BigNumberish, BigNumberish]],
-      _pC: [BigNumberish, BigNumberish],
-      _pubSignals: BigNumberish[]
-    ],
+  NUM_PUBLIC: TypedContractMethod<[], [bigint], "view">;
+
+  SUITE_ID: TypedContractMethod<[], [bigint], "view">;
+
+  verify: TypedContractMethod<
+    [proof: BytesLike, publicInputs: BytesLike[]],
     [boolean],
     "view"
   >;
@@ -109,21 +107,18 @@ export interface Opening_proof extends BaseContract {
   ): T;
 
   getFunction(
+    nameOrSignature: "INSECURE_DEV_SETUP"
+  ): TypedContractMethod<[], [boolean], "view">;
+  getFunction(
+    nameOrSignature: "NUM_PUBLIC"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "SUITE_ID"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
     nameOrSignature: "verify"
   ): TypedContractMethod<
-    [_proof: BytesLike, _publicInputs: BytesLike[]],
-    [boolean],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "verifyProof"
-  ): TypedContractMethod<
-    [
-      _pA: [BigNumberish, BigNumberish],
-      _pB: [[BigNumberish, BigNumberish], [BigNumberish, BigNumberish]],
-      _pC: [BigNumberish, BigNumberish],
-      _pubSignals: BigNumberish[]
-    ],
+    [proof: BytesLike, publicInputs: BytesLike[]],
     [boolean],
     "view"
   >;

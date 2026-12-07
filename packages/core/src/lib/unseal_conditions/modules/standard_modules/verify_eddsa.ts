@@ -9,7 +9,7 @@ import { UnsealOpeningProof } from "../../proofs/lib/000_unseal_opening_proof";
 import { KeccakTreeEntryProof } from "../../proofs/lib/003_keccak_tree_entry";
 import { ProofPath } from "fixed-merkle-tree";
 import { ProcessorEndpoint } from "../../../../types/protocol/common";
-import { createMimcMerkelTree, toPaddedHex, keccakTreeHasher } from "../../../utils";
+import { toPaddedHex, keccakTreeHasher } from "../../../utils";
 import { hexToBytes } from "@noble/hashes/utils";
 import { IOMap, ModuleEdge, ModuleEdgeInput, ModuleNode, ModuleProof, UnsealConditionModule } from "../types";
 import { UnsealConditionProof } from "../../proofs/types";

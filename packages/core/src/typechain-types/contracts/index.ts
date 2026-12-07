@@ -9,6 +9,8 @@ import type * as interfacesSol from "./Interfaces.sol";
 export type { interfacesSol };
 import type * as proofs from "./proofs";
 export type { proofs };
+import type * as test from "./test";
+export type { test };
 export type { EmpheralDualMerkleTreeKeccak } from "./EmpheralDualMerkleTreeKeccak";
 export type { EmpheralMerkleTreeKeccak } from "./EmpheralMerkleTreeKeccak";
 export type { NihiliumRecoveryRegister } from "./NihiliumRecoveryRegister";

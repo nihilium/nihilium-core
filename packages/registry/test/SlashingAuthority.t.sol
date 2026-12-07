@@ -3,6 +3,7 @@ pragma solidity ^0.8.0;
 pragma experimental ABIEncoderV2;
 
 import {Test} from "forge-std/Test.sol";
+import {NihiliumParams} from "@nihilium/core/contracts/lib/generated/NihiliumParams.sol";
 import {ChainedProofV2, ProvingStateV2} from "@nihilium/core/contracts/ChainedProofV2.sol";
 import {IVerifier} from "@nihilium/core/contracts/Interfaces.sol";
 import {ProcessorRegistry} from "../contracts/src/ProcessorRegistry.sol";
@@ -60,8 +61,7 @@ contract SlashingAuthorityHarness is SlashingAuthority {
 }
 
 contract SlashingAuthorityTest is Test {
-    uint256 private constant SNARK_FIELD =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    uint256 private constant SNARK_FIELD = NihiliumParams.FIELD_MODULUS;
 
     ChainedProofV2 internal chainedProof;
     MockVerifier internal mockVerifier;

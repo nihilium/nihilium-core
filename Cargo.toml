@@ -3,6 +3,8 @@
 resolver = "2"
 members = [
     "packages/groth16-ark",
+    "packages/crypto-rs",
+    "packages/crypto-rs/codegen",
 ]
 
 [profile.release]

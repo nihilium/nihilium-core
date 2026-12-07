@@ -1,5 +1,5 @@
 /**
- * Real-browser prover benchmark: snarkjs vs arkworks, single- and multi-threaded, with memory.
+ * Real-browser prover benchmark: arkworks wasm, single- and multi-threaded, with memory.
  *
  * Serves bench/browser/ with Vite (cross-origin isolated, so SharedArrayBuffer and wasm threads
  * work) and drives headless Chrome via playwright-core. Every variant runs in a FRESH browser and
@@ -7,11 +7,10 @@
  * memory is attributable to the variant and shared pages are not double-counted.
  *
  * Run: node bench/browser-bench.mts      (cwd: packages/zkp-circuits; Node >= 23.6 for .mts)
- * Prereq: npm run build  in packages/groth16-ark
- * Env: BENCH_ITERS (10), BENCH_CIRCUITS ("hash_tie,opening_proof"),
- *      BENCH_VARIANTS ("snarkjs-st,ark-st,snarkjs-mt,ark-mt"),
- *      BENCH_THREADS (overrides navigator.hardwareConcurrency, which sizes BOTH snarkjs' and
- *      arkworks' worker pools; default: all cores), CHROME_PATH (/usr/bin/google-chrome)
+ * Prereq: npm run build  in packages/groth16-ark; scripts/build_circuit.sh <circuit>; bench/gen-fixtures.ts
+ * Env: BENCH_ITERS (10), BENCH_CIRCUITS ("hash_tie,opening_proof"), BENCH_VARIANTS ("ark-st,ark-mt"),
+ *      BENCH_THREADS (overrides navigator.hardwareConcurrency, which sizes the arkworks worker pool;
+ *      default: all cores), CHROME_PATH (/usr/bin/google-chrome)
  */
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
@@ -26,15 +25,10 @@ const repoRoot = path.join(pkgRoot, "..", "..");
 const ITERS = Number(process.env.BENCH_ITERS ?? 10);
 const WARMUP = 2;
 const CIRCUITS = (process.env.BENCH_CIRCUITS ?? "hash_tie,opening_proof").split(",");
-const VARIANTS = (process.env.BENCH_VARIANTS ?? "snarkjs-st,ark-st,snarkjs-mt,ark-mt").split(",");
+const VARIANTS = (process.env.BENCH_VARIANTS ?? "ark-st,ark-mt").split(",");
 const THREADS = process.env.BENCH_THREADS ? Number(process.env.BENCH_THREADS) : undefined;
-// Proving key the arkworks variants load: "zkey" (default, the snarkjs artifact), "arkkey"
-// (native uncompressed) or "c.arkkey" (native compressed); see `zkey2ark` in packages/groth16-ark.
-const KEY = process.env.BENCH_KEY ?? "zkey";
 const LABELS: Record<string, string> = {
-    "snarkjs-st": "snarkjs  1 thread",
     "ark-st": "arkworks 1 thread",
-    "snarkjs-mt": "snarkjs  multi-thread",
     "ark-mt": "arkworks multi-thread",
 };
 const fsUrl = (p: string) => `/@fs${p}`;
@@ -43,9 +37,7 @@ const circuits = Object.fromEntries(CIRCUITS.map(name => {
     const dir = path.join(pkgRoot, "circom-circuits", "build", name);
     return [name, {
         wasm: fsUrl(path.join(dir, `${name}_js`, `${name}.wasm`)),
-        zkey: fsUrl(path.join(dir, "groth16_pkey.zkey")),
-        arkKey: KEY === "zkey" ? undefined : fsUrl(path.join(here, "fixtures", `${name}.${KEY}`)),
-        vkey: fsUrl(path.join(dir, "groth16_vkey.json")),
+        arkKey: fsUrl(path.join(dir, `${name}.arkkey`)),
         input: fsUrl(path.join(here, "fixtures", `${name}.input.json`)),
     }];
 }));
@@ -78,7 +70,7 @@ async function runVariant(url: string, circuit: string, variant: string) {
         await browserServer.close();
     }
     const r = sampler.r;
-    await verifyInRunner(r, path.join(pkgRoot, "circom-circuits", "build", circuit, "groth16_vkey.json"));
+    await verifyInRunner(r, path.join(pkgRoot, "circom-circuits", "build", circuit, `${circuit}.arkvk`));
     return r;
 }
 
@@ -126,14 +118,14 @@ try {
 
 const anyResult = Object.values(Object.values(results)[0])[0];
 console.log(`\n${anyResult.userAgent}`);
-console.log(`threads (navigator.hardwareConcurrency): ${anyResult.threads}; ${ITERS} timed runs after ${WARMUP} warm-ups; fresh browser per variant; arkworks key: ${KEY}`);
+console.log(`threads (navigator.hardwareConcurrency): ${anyResult.threads}; ${ITERS} timed runs after ${WARMUP} warm-ups; fresh browser per variant`);
 for (const [circuit, byVariant] of Object.entries(results)) {
-    for (const [variant, r] of Object.entries<any>(byVariant)) if (r.zkeyParseMs !== undefined) console.log(`  ${circuit} ${variant}: key parse ${r.zkeyParseMs.toFixed(0)} ms`);
+    for (const [variant, r] of Object.entries<any>(byVariant)) if (r.keyParseMs !== undefined) console.log(`  ${circuit} ${variant}: key parse ${r.keyParseMs.toFixed(0)} ms`);
 }
 console.log(`memory = PSS of the whole Chrome process tree minus the same fresh browser on about:blank (~${median(Object.values(results).flatMap(v => Object.values<any>(v)).map(r => r.blank)).toFixed(0)} MiB).`);
 console.log(`idle = after artifacts loaded + 1 proof; peak = max during a timed proof; range = spread of per-proof peaks\n`);
-for (const [circuit, byVariant] of Object.entries(results)) printTable(circuit, byVariant, LABELS, "snarkjs-st");
+for (const [circuit, byVariant] of Object.entries(results)) printTable(circuit, byVariant, LABELS, "ark-st");
 const failed = Object.values(results).flatMap(v => Object.values<any>(v)).filter(r => !r.ok).length;
-console.log(failed ? `FAIL: ${failed} variant(s) produced proofs that do not verify` : "PASS: every variant's proof verifies with snarkjs against the existing vkey");
-fs.writeFileSync(path.join(here, `results.browser${THREADS ? `.t${THREADS}` : ""}${KEY === "zkey" ? "" : `.${KEY}`}.json`), JSON.stringify(results, null, 2));
+console.log(failed ? `FAIL: ${failed} variant(s) produced proofs that do not verify` : "PASS: every variant's proof verifies against the circuit's .arkvk");
+fs.writeFileSync(path.join(here, `results.browser${THREADS ? `.t${THREADS}` : ""}.json`), JSON.stringify(results, null, 2));
 process.exit(failed ? 1 : 0);

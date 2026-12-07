@@ -155,7 +155,7 @@ export class UnsealPathProducer {
      * Per output rather than per module, and that distinction is the whole point. A module produced
      * once for every processor can still expose an output that is identical across all of them --
      * the opening module's metadata_root_hash is one value chosen for the seal, and HashTieModule's
-     * tied_hash is poseidon1 of one preimage chosen per recovery. Classifying by module alone would
+     * tied_hash is the hash of one preimage chosen per recovery. Classifying by module alone would
      * mark every consumer of those per-processor, which would turn zkEmail's single shared proof
      * into k.
      */

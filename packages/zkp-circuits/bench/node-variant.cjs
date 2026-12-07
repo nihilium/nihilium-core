@@ -1,11 +1,8 @@
-// Child process for node-bench.mts: runs ONE prover variant so its memory can be attributed.
-// Usage: node node-variant.cjs <snarkjs-st|snarkjs-mt|ark-wasm-st> <circuit> <iters> [threads]
-// Emits BENCH:{json} marker lines on stdout (same protocol as the browser page).
-const [variant, circuit, itersArg, threadsArg] = process.argv.slice(2);
-if (threadsArg) {
-    // ffjavascript sizes snarkjs' worker pool from navigator.hardwareConcurrency (Node >= 21 has it)
-    Object.defineProperty(Object.getPrototypeOf(navigator), "hardwareConcurrency", { get: () => Number(threadsArg) });
-}
+// Child process for node-bench.mts: runs the arkworks wasm prover (single-threaded) so its memory can be attributed.
+// Usage: node node-variant.cjs ark-wasm-st <circuit> <iters>
+// Emits BENCH:{json} marker lines on stdout (same protocol as the browser page). The witness comes from circom's
+// generated witness_calculator.js in the build directory (a dev tool here; the SDK uses src/witness/calculator.ts).
+const [variant, circuit, itersArg] = process.argv.slice(2);
 const fs = require("fs");
 const path = require("path");
 
@@ -14,38 +11,25 @@ const dir = path.join(__dirname, "..", "circom-circuits", "build", circuit);
 const ITERS = Number(itersArg ?? 10);
 const WARMUP = 2;
 
-async function setup(wasmBytes, zkeyBytes) {
-    if (variant === "snarkjs-st" || variant === "snarkjs-mt") {
-        const snarkjs = require("snarkjs");
-        const singleThread = variant === "snarkjs-st";
-        return async input => {
-            const wtns = { type: "mem" };
-            await snarkjs.wtns.calculate(input, wasmBytes, wtns);
-            return snarkjs.groth16.prove({ type: "mem", data: zkeyBytes }, wtns, undefined, { singleThread });
-        };
-    }
-    if (variant === "ark-wasm-st") {
-        const { ArkProver } = require("@nihilium/groth16-ark/node");
-        const { WitnessCalculatorBuilder } = require("circom_runtime");
-        const t = performance.now();
-        const prover = new ArkProver(zkeyBytes);
-        mark("zkey-parsed", { ms: performance.now() - t });
-        const wc = await WitnessCalculatorBuilder(wasmBytes);
-        return async input => JSON.parse(prover.prove(await wc.calculateWTNSBin(input)));
-    }
-    throw new Error("unknown variant " + variant);
+async function setup(wasmBytes, keyBytes) {
+    if (variant !== "ark-wasm-st") throw new Error("unknown variant " + variant);
+    const { ArkProver } = require("@nihilium/groth16-ark/node");
+    const builder = require(path.join(dir, `${circuit}_js`, "witness_calculator.js"));
+    const t = performance.now();
+    const prover = new ArkProver(keyBytes);
+    mark("key-parsed", { ms: performance.now() - t });
+    const wc = await builder(wasmBytes);
+    return async input => JSON.parse(prover.prove(await wc.calculateWTNSBin(input, 0)));
 }
 
 async function main() {
     mark("start");
     const wasmBytes = new Uint8Array(fs.readFileSync(path.join(dir, `${circuit}_js`, `${circuit}.wasm`)));
-    const zkeyBytes = new Uint8Array(fs.readFileSync(path.join(dir, "groth16_pkey.zkey")));
+    const keyBytes = new Uint8Array(fs.readFileSync(path.join(dir, `${circuit}.arkkey`)));
     const input = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", `${circuit}.input.json`), "utf8"));
-    const prove = await setup(wasmBytes, zkeyBytes);
-    // Verified by the parent: snarkjs.groth16.verify here would start snarkjs' worker pool and
-    // charge its memory to this variant.
-    const first = await prove(input);
-    mark("ready", { proof: first, threads: navigator.hardwareConcurrency });
+    const prove = await setup(wasmBytes, keyBytes);
+    const first = await prove(input); // verified by the parent
+    mark("ready", { proof: first, threads: 1 });
     for (let i = 0; i < WARMUP + ITERS; i++) {
         const timed = i >= WARMUP;
         mark("iter-start", { i, timed });

@@ -40,18 +40,6 @@ export default defineConfig({
     },
     target: 'esnext'
   },
-  optimizeDeps: {
-    exclude: ['@noir-lang/noirc_abi', '@noir-lang/acvm_js']
-  },
-  resolve: {
-    alias: {
-      // Force browser versions
-      // '@aztec/bb.js': '@aztec/bb.js/dest/browser/index.js', // Commented out to fix Vite build error
-      '@noir-lang/noir_js': '@noir-lang/noir_js/lib/index.mjs',
-      '@noir-lang/acvm_js': '@noir-lang/acvm_js/web/acvm_js.js',
-      '@noir-lang/noirc_abi': '@noir-lang/noirc_abi/web/noirc_abi_wasm.js'
-    }
-  },
   define: {
     global: 'globalThis'
   },

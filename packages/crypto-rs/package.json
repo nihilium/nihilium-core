@@ -1,0 +1,38 @@
+{
+  "name": "@nihilium/crypto-rs",
+  "version": "0.2.0",
+  "description": "Nihilium cryptography (Bandersnatch on BLS12-381 Fr, Poseidon2, Schnorr, exponential ElGamal + BSGS dlog, ECIES, DLEQ, DTE, registry PoK) compiled from Rust to wasm. The default export embeds the wasm (inline.js) and initialises synchronously, in Node and browsers alike.",
+  "type": "module",
+  "types": "./pkg-web/inline.d.ts",
+  "exports": {
+    ".": {
+      "types": "./pkg-web/inline.d.ts",
+      "node": "./pkg-node/nihilium_crypto.cjs",
+      "default": "./pkg-web/inline.js"
+    },
+    "./node": {
+      "types": "./pkg-node/nihilium_crypto.d.ts",
+      "default": "./pkg-node/nihilium_crypto.cjs"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "node": [
+        "pkg-node/nihilium_crypto.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "pkg-web",
+    "pkg-node"
+  ],
+  "scripts": {
+    "build": "npm run build:web && npm run build:node",
+    "build:web": "wasm-pack build --release --target web --out-dir pkg-web --no-pack && rm -f pkg-web/.gitignore && node scripts/inline.mjs",
+    "build:node": "wasm-pack build --release --target nodejs --out-dir pkg-node --no-pack && mv pkg-node/nihilium_crypto.js pkg-node/nihilium_crypto.cjs && rm -f pkg-node/.gitignore",
+    "smoke": "node scripts/smoke.mjs",
+    "test": "cargo test --release -p nihilium-crypto && node scripts/smoke.mjs"
+  },
+  "author": "Nihilium Team",
+  "license": "MIT"
+}

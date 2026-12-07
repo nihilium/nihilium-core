@@ -1,71 +1,75 @@
-# Circuit Upload Script
+# Circuit build and upload scripts
 
-This script uploads circom circuit files to IPFS via Pinata.
+| Script | Does |
+|---|---|
+| `compile_circuit.sh <src> <out>` | `circom --r1cs --wasm --sym --prime bls12381` with `circom-circuits/lib` on the include path |
+| `build_circuit.sh <name>` | compile, then `ark-setup` (keys), then `vk2sol` (verifier contract), then copy the verifier to `packages/core/contracts/proofs/` |
+| `upload_to_pinata.js <name>` | pin a built circuit's artifacts to IPFS and write `src/ipfsrefs/<name>.json` |
 
-## Setup
+## Build
 
-1. Copy `.env.example` to `.env` in the `packages/zkp-circuits` directory:
+```bash
+cargo build --release -p groth16-ark            # from the repo root: ark-setup, vk2sol, r1cs-check
+./scripts/build_circuit.sh opening_proof
+./scripts/build_circuit.sh hash_tie
+```
+
+`build_circuit.sh` runs `ark-setup dev`. That is a deterministic
+single-party setup from a fixed seed. Its keys and verifiers are marked **INSECURE-DEV**:
+- `INSECURE_DEV_SETUP = true` in the contract
+- a flag in the `.arkvk` header
+
+Anyone can recompute the toxic waste from the seed and forge proofs. Such keys are fine for
+development, never for production. The deploy and upload scripts refuse them where it matters (see
+below).
+
+## Upload to IPFS (Pinata)
+
+1. Copy `.env.example` to `.env` in `packages/zkp-circuits` and add the Pinata credentials:
+   ```
+   PINATA_API_KEY=...
+   PINATA_SECRET_API_KEY=...
+   ```
+2. Build the circuit (above) and `@nihilium/groth16-ark` (`npm run build -w @nihilium/groth16-ark`).
+   The prover wasm pinned here must come from the same build as the glue bundled into the SDK.
+3. Check what would be uploaded, then upload:
    ```bash
-   cp .env.example .env
+   node scripts/upload_to_pinata.js opening_proof --dry-run
+   npm run upload:opening_proof
+   npm run upload:hash_tie
    ```
 
-2. Add your Pinata API credentials to `.env`:
-   ```
-   PINATA_API_KEY=your_actual_api_key
-   PINATA_SECRET_API_KEY=your_actual_secret_api_key
-   ```
+Files pinned, from `circom-circuits/build/<name>/` and `packages/groth16-ark`:
 
-## Usage
+| Source | Pinned as |
+|---|---|
+| `<name>.sol` | `verifier.sol` |
+| `<name>_js/<name>.wasm` | `wasm.wasm` (witness calculator) |
+| `<name>.arkkey` | `arkkey.arkkey` (proving key + constraint matrices) |
+| `<name>.arkvk` | `arkvk.arkvk` (verifying key) |
+| `groth16-ark/pkg-web/groth16_ark_bg.wasm` | `ark_prover.wasm` |
+| `groth16-ark/pkg-web-mt/groth16_ark_bg.wasm` | `ark_prover_mt.wasm` |
 
-### Direct execution:
-```bash
-node scripts/upload_to_pinata.js <circuit_name>
-```
+The script refuses to run in two cases:
+- The `.arkvk` was built for a different parameter suite than `params/suite.toml`.
+- The keys are INSECURE-DEV and you did not pass `--allow-insecure-dev`.
 
-### Using npm script:
-```bash
-npm run upload-to-pinata opening_proof
-```
-
-### Example:
-```bash
-node scripts/upload_to_pinata.js opening_proof
-```
-
-## What it does
-
-The script will:
-
-1. Read circuit files from `circom-circuits/build/<circuit_name>/`
-2. Upload the following files to Pinata with standardized names:
-   - `groth16_verifier.sol` → `verifier.sol`
-   - `groth16_vkey.json` → `vkey.json`
-   - `groth16_pkey.zkey` → `zkey.zkey`
-   - `<circuit_name>_js/<circuit_name>.wasm` → `wasm.wasm`
-3. Generate a JSON file in `src/ipfsrefs/<circuit_name>.json` with the IPFS hashes
-
-## Output
-
-The script outputs a JSON file like:
+It writes `src/ipfsrefs/<name>.json`:
 
 ```json
 {
   "circuitName": "opening_proof",
+  "suiteId": 1,
+  "insecureDevSetup": false,
   "files": {
-    "verifier.sol": "QmXxx...",
-    "vkey.json": "QmYyy...",
-    "zkey.zkey": "QmZzz...",
-    "wasm.wasm": "QmAaa..."
+    "verifier.sol": "Qm...",
+    "wasm.wasm": "Qm...",
+    "arkkey.arkkey": "Qm...",
+    "arkvk.arkvk": "Qm...",
+    "ark_prover.wasm": "Qm...",
+    "ark_prover_mt.wasm": "Qm..."
   }
 }
 ```
 
-Each file can be accessed via:
-- IPFS gateway: `https://gateway.pinata.cloud/ipfs/<hash>`
-- Direct IPFS: `ipfs://<hash>`
-
-## Notes
-
-- The script requires the circuit to be built first using `npm run build-circom-circuits`
-- Large files (like .zkey) may take several minutes to upload
-- The IPFS CIDs are in CIDv0 format by default (starting with "Qm")
+The proving key is the largest file and can take a few minutes to upload.

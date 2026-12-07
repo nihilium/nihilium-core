@@ -1,7 +1,6 @@
 
 
 import { IClientSingleShareUnsealingProcess, ProcessorEndpoint, ProcessorStatus, PROTOCOL_PROCESSOR_PATHS, SingleSealStoragePackage, SingleUnsealRequest, SingleSealUnsealRequestResponse, UnsealingStatus } from "../../types/protocol/common";
-import { EnvSettings, get_env_settings } from "../../env_settings";
 import { IDualDataStream } from "../data_stream/types";
 import axios from "axios";
 import { cryptoTools } from "@nihilium/zkp-circuits";
@@ -246,9 +245,6 @@ async await_reveal_value_to_be_provable(callback?: () => void, from: number = 0)
             cyphertexts: this.seal.private_package.cyphertexts,
             //public_signals: this.seal.private_package.public_signals,
             public_key: [this.processor.public_he_encryption_key[0].toString(), this.processor.public_he_encryption_key[1].toString()],
-            signature_S: "0",
-            signature_R8x: "0",
-            signature_R8y: "0",
             proofs: proofs,
             public_signals: public_inputs,
             data_stream_address: this.dataStreams[0].getAddress(),
@@ -287,15 +283,12 @@ async await_reveal_value_to_be_provable(callback?: () => void, from: number = 0)
         if(open_metadata) {
             private_scalar = open_metadata(private_scalar)
         }else{
-            var metadata_root_shrinked = cryptoTools.shrinkToBits(BigInt(this.seal.private_package.metadata_root || "0"), 247);
+            var metadata_root_shrinked = cryptoTools.shrinkToBits(BigInt(this.seal.private_package.metadata_root || "0"), cryptoTools.VALUE_BITS);
             private_scalar = private_scalar - metadata_root_shrinked
         }
-        
-        
-        var result = cryptoTools.decryptECCBabyJub(
-            this.seal.private_package.encrypted_secret.ciphertextHex,
-            this.seal.private_package.encrypted_secret.R, private_scalar
-        )
+
+        // The combined key's scalar decrypts the per-processor secret (ECIES to constructed_public_key).
+        var result = cryptoTools.eciesDecryptBigInt(private_scalar, this.seal.private_package.encrypted_secret)
         
         // Save the unseal response to state and localStorage
         this.unsealingState.unseal_response = processor_response;
@@ -317,7 +310,7 @@ async await_reveal_value_to_be_provable(callback?: () => void, from: number = 0)
             throw new Error("No unseal response to recover the composite scalar from");
         }
         const metadata_root_shrinked = cryptoTools.shrinkToBits(
-            BigInt(this.seal.private_package.metadata_root || "0"), 247,
+            BigInt(this.seal.private_package.metadata_root || "0"), cryptoTools.VALUE_BITS,
         );
         return BigInt(response.unpacked_private_scalar) - metadata_root_shrinked;
     }
@@ -337,8 +330,6 @@ async await_reveal_value_to_be_provable(callback?: () => void, from: number = 0)
         }
         
         // this.poseidon = await buildPoseidon();
-        // this.env_settings = await get_env_settings();
-        // this.babyJub = await buildBabyjub();
         // this.eddsa = await buildEddsa();
     }
 

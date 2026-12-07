@@ -1,0 +1,15 @@
+[package]
+name = "nihilium-codegen"
+version = "0.2.0"
+edition = "2021"
+description = "Generates circom/Solidity/TypeScript/Rust parameter files from the params/ registry"
+license = "MIT"
+publish = false
+
+[dependencies]
+toml = "0.8"
+serde = { version = "1", features = ["derive"] }
+num-bigint = "0.4"
+num-traits = "0.2"
+sha2 = "0.10"
+hex = "0.4"

@@ -1,0 +1,42 @@
+[package]
+name = "nihilium-crypto"
+version = "0.2.0"
+edition = "2021"
+authors = ["Nihilium Team"]
+description = "Nihilium off-chain cryptography: Bandersnatch (BLS12-381 Fr), Poseidon2 sponge, Schnorr, exponential ElGamal, ECIES, DLEQ, threshold DTE, registry PoK, circuit input builders"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "nihilium-cli"
+path = "src/bin/nihilium-cli.rs"
+
+[dependencies]
+ark-ff = { version = "0.5", default-features = false }
+ark-ec = { version = "0.5", default-features = false }
+ark-serialize = { version = "0.5", default-features = false, features = ["derive"] }
+ark-std = { version = "0.5", default-features = false, features = ["std"] }
+ark-bls12-381 = { version = "0.5", default-features = false, features = ["curve"] }
+ark-ed-on-bls12-381-bandersnatch = { version = "=0.5.0", default-features = false }
+num-bigint = "0.4"
+num-traits = "0.2"
+sha2 = "0.10"
+sha3 = "0.10"
+hkdf = "0.12"
+aes-gcm = "0.10"
+rand = { version = "0.8", default-features = false, features = ["std", "std_rng", "getrandom"] }
+rand_chacha = "0.3"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+# Groth16 verification only (no prover exports).
+groth16-ark = { path = "../groth16-ark", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3"]

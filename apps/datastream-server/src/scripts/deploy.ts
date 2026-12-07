@@ -8,10 +8,6 @@ import { NETWORK_IDS, deployedProtocolContracts } from "@nihilium/core";
 
 dotenv.config();
 
-// "avax-testnet": {
-//         "url": "https://api.avax-test.network/ext/bc/C/rpc",
-//         "chainId": 43113
-//     }
 
 // Unified env name (DATASTREAM_PRIVATE_KEY) shared with registry-manager. No
 // legacy fallback: the script fails if this variable is not set.
@@ -22,7 +18,7 @@ const argv = yargs(hideBin(process.argv))
     alias: "rpc",
     description: "RPC URL for the Ethereum network",
     type: "string",
-    default: process.env.RPC_URL || "https://api.avax-test.network/ext/bc/C/rpc",
+    default: process.env.RPC_URL || "https://sepolia-rollup.arbitrum.io/rpc",
   })
   .option("privateKey", {
     alias: "p",

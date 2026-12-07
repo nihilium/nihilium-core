@@ -1,16 +1,20 @@
 /**
- * Circuit Wrapper
- * Self-contained assets via URL resolution (Vite/rollup friendly, Node+browser)
+ * Circuit wrapper: a circom circuit proven with arkworks Groth16 on BLS12-381.
+ *
+ * Artifacts per circuit: the circom witness generator (`.wasm`), the proving key (`.arkkey`), the verifying key
+ * (`.arkvk`), and the arkworks prover wasm (single- and multi-threaded builds). They come from IPFS (`fromIPFS`, the
+ * pinned set in src/ipfsrefs) or from a local `build_circuit.sh` output directory (`fromLocalDir`).
+ *
+ * Proofs are the 512-byte EIP-2537 encoding (A|B|C) that the generated Solidity verifiers take as `bytes`.
  */
-import { detectEnvironment, resolvePath, loadWasm, loadZKey, loadVKey, loadAsArrayBuffer } from './wasm-loader';
+import { detectEnvironment, resolvePath, loadAsArrayBuffer } from './wasm-loader';
 import type { CircuitConfigCircom, CircuitWrapper, ProofOptions, ProverBackendName } from './types/circuit_wrapper';
 import { createBackend, getDefaultProverBackend, type Groth16Backend } from './provers';
-import { verifyGroth16 } from './groth16/verify';
+import { Groth16Verifier } from '@nihilium/crypto-rs';
 
 // Node.js specific imports - only available in Node.js environment
 let fs: any, path: any, https: any, http: any, URL: any;
 if (typeof window === 'undefined') {
-  // Node.js environment
   fs = require('fs');
   path = require('path');
   https = require('https');
@@ -18,37 +22,53 @@ if (typeof window === 'undefined') {
   URL = require('url').URL;
 }
 
-// IPFS configuration interface
+/** Size of an EIP-2537 Groth16 proof: G1 (128) + G2 (256) + G1 (128). */
+export const PROOF_BYTES = 512;
+
+/** Placeholder CID in src/ipfsrefs for an artifact that has not been pinned for the active suite yet. */
+export const UNPINNED = 'UNPINNED';
+
 export interface IPFSConfig {
   gateway: string;
   circuitName: string;
   files: {
     'verifier.sol': string;
-    'vkey.json': string;
-    'zkey.zkey': string;
     'wasm.wasm': string;
-    // arkworks backend (optional; see scripts/upload_to_pinata.js)
-    'ark_prover.wasm'?: string;
+    'arkkey.arkkey': string;
+    'arkvk.arkvk': string;
+    'ark_prover.wasm': string;
     'ark_prover_mt.wasm'?: string;
-    'arkkey.arkkey'?: string;
   };
+}
+
+export interface GeneratedProof {
+  /** 512-byte EIP-2537 proof, ready for `IVerifier.verify(bytes, bytes32[])`. */
+  proof: Uint8Array;
+  /** Public signals (outputs first, then public inputs) as 0x-prefixed 32-byte hex. */
+  publicSignals: string[];
+}
+
+const toHex32 = (v: string | bigint) => '0x' + BigInt(v).toString(16).padStart(64, '0');
+
+function hexToBytes(hex: string): Uint8Array {
+  const h = hex.startsWith('0x') ? hex.slice(2) : hex;
+  if (h.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(h)) throw new Error('invalid hex proof');
+  const out = new Uint8Array(h.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+  return out;
 }
 
 export class WrappedCircomCircuit implements CircuitWrapper<any> {
   private config: CircuitConfigCircom;
-  private wasmModule: WebAssembly.Module | null = null;
-  private zkey: any = null;
-  private vkey: any = null;
+  private verifier: Groth16Verifier | null = null;
   private backend: Groth16Backend | null = null;
-  private signals: { inputs: string[]; outputs: string[] } = { inputs: [], outputs: [] };
 
   public resolvedWasmPath = '';
-  public resolvedZkeyPath = '';
-  public resolvedVkeyPath = '';
-  public resolvedSignalsPath = '';
+  public resolvedArkKeyPath = '';
+  public resolvedArkVkPath = '';
   public environment: 'node' | 'browser' = detectEnvironment();
   public id = '';
-  
+
   // Cache directory for downloaded IPFS files
   private static cacheDir = typeof window === 'undefined' && path ? path.join(process.cwd(), '.ipfs-cache') : '';
 
@@ -56,90 +76,87 @@ export class WrappedCircomCircuit implements CircuitWrapper<any> {
     this.config = { ...config };
   }
 
+  get name(): string {
+    return this.config.name;
+  }
+
   /**
-   * Create a WrappedCircomCircuit from IPFS configuration.
-   * @param ipfsConfig IPFS configuration with gateway URL and file hashes
-   * @returns Configured WrappedCircomCircuit instance
+   * Create a circuit from its pinned IPFS artifact set. Artifacts still marked `UNPINNED` fail at `init()`, with a
+   * pointer to `NIHILIUM_CIRCUITS_DIR` / `fromLocalDir`.
    */
   static fromIPFS(ipfsConfig: IPFSConfig): WrappedCircomCircuit {
     const { gateway, files } = ipfsConfig;
-    
-    // Ensure gateway URL ends with a slash
     const baseUrl = gateway.endsWith('/') ? gateway : `${gateway}/`;
-    
-    // Construct IPFS URLs for each file
-    const wasmPath = `${baseUrl}ipfs/${files['wasm.wasm']}`;
-    const zkeyPath = `${baseUrl}ipfs/${files['zkey.zkey']}`;
-    const vkeyPath = `${baseUrl}ipfs/${files['vkey.json']}`;
-    const ipfsUrl = (cid?: string) => (cid ? `${baseUrl}ipfs/${cid}` : undefined);
-    
+    const url = (cid?: string) => (cid ? `${baseUrl}ipfs/${cid}` : undefined);
     return new WrappedCircomCircuit({
       name: ipfsConfig.circuitName,
-      wasmPath,
-      zkeyPath,
-      vkeyPath,
-      arkProverWasmPath: ipfsUrl(files['ark_prover.wasm']),
-      arkProverWasmMtPath: ipfsUrl(files['ark_prover_mt.wasm']),
-      arkKeyPath: ipfsUrl(files['arkkey.arkkey']),
+      wasmPath: url(files['wasm.wasm'])!,
+      arkKeyPath: url(files['arkkey.arkkey'])!,
+      arkVkPath: url(files['arkvk.arkvk']),
+      arkProverWasmPath: url(files['ark_prover.wasm']),
+      arkProverWasmMtPath: url(files['ark_prover_mt.wasm']),
     });
   }
 
   /**
-   * Download a file from IPFS and cache it locally (Node.js only)
-   * @param url IPFS URL to download
-   * @param filename Local filename to save as
-   * @returns Local file path
+   * Create a circuit from a local `scripts/build_circuit.sh` output directory (Node): `<dir>/<name>_js/<name>.wasm`,
+   * `<dir>/<name>.arkkey`, `<dir>/<name>.arkvk`. The prover wasm defaults to the installed `@nihilium/groth16-ark`.
    */
+  static fromLocalDir(dir: string, name: string, opts: { arkProverWasmPath?: string; arkProverWasmMtPath?: string } = {}): WrappedCircomCircuit {
+    if (!path) throw new Error('fromLocalDir is only available in Node.js');
+    return new WrappedCircomCircuit({
+      name,
+      wasmPath: path.join(dir, `${name}_js`, `${name}.wasm`),
+      arkKeyPath: path.join(dir, `${name}.arkkey`),
+      arkVkPath: path.join(dir, `${name}.arkvk`),
+      arkProverWasmPath: opts.arkProverWasmPath ?? WrappedCircomCircuit.installedProverWasm('pkg-web'),
+      arkProverWasmMtPath: opts.arkProverWasmMtPath,
+    });
+  }
+
+  /** Path of a prover wasm build inside the installed @nihilium/groth16-ark package (Node). */
+  static installedProverWasm(build: 'pkg-web' | 'pkg-web-mt'): string {
+    const glue = require.resolve('@nihilium/groth16-ark/node');
+    return path.join(path.dirname(glue), '..', build, 'groth16_ark_bg.wasm');
+  }
+
+  /** Download a file from IPFS and cache it locally (Node.js only). */
   private static async downloadIPFSFile(url: string, filename: string): Promise<string> {
     if (typeof window !== 'undefined' || !fs || !path || !https || !http || !URL) {
       throw new Error('File download is only available in Node.js environment');
     }
-
-    // Ensure cache directory exists
     if (!fs.existsSync(WrappedCircomCircuit.cacheDir)) {
       fs.mkdirSync(WrappedCircomCircuit.cacheDir, { recursive: true });
     }
-
     const localPath = path.join(WrappedCircomCircuit.cacheDir, filename);
-    
-    // Check if file already exists
     if (fs.existsSync(localPath)) {
-      console.log(`Using cached file: ${localPath}`);
       return localPath;
     }
-
-    console.log(`Downloading ${url} to ${localPath}...`);
-    
+    // Download to a temporary name and rename, so an interrupted download never poisons the cache.
+    const partial = `${localPath}.${process.pid}.part`;
     return new Promise((resolve, reject) => {
       const parsedUrl = new URL(url);
-      const isHttps = parsedUrl.protocol === 'https:';
-      const client = isHttps ? https : http;
-      
-      const request = client.get(url, (response) => {
+      const client = parsedUrl.protocol === 'https:' ? https : http;
+      const request = client.get(url, (response: any) => {
         if (response.statusCode !== 200) {
+          response.resume();
           reject(new Error(`Failed to download ${url}: ${response.statusCode} ${response.statusMessage}`));
           return;
         }
-
-        const fileStream = fs.createWriteStream(localPath);
+        const fileStream = fs.createWriteStream(partial);
         response.pipe(fileStream);
-
         fileStream.on('finish', () => {
-          fileStream.close();
-          console.log(`Downloaded: ${localPath}`);
-          resolve(localPath);
+          fileStream.close(() => {
+            fs.renameSync(partial, localPath);
+            resolve(localPath);
+          });
         });
-
-        fileStream.on('error', (err) => {
-          fs.unlink(localPath, () => {}); // Delete partial file
+        fileStream.on('error', (err: any) => {
+          fs.unlink(partial, () => {});
           reject(err);
         });
       });
-
-      request.on('error', (err) => {
-        reject(err);
-      });
-
+      request.on('error', reject);
       request.setTimeout(30000, () => {
         request.destroy();
         reject(new Error(`Download timeout for ${url}`));
@@ -147,38 +164,16 @@ export class WrappedCircomCircuit implements CircuitWrapper<any> {
     });
   }
 
-  /**
-   * Resolve IPFS URLs to local paths (Node.js) or keep as URLs (browser)
-   * @param ipfsUrl IPFS URL
-   * @param filename Local filename for caching
-   * @returns Resolved path (local file path in Node.js, URL in browser)
-   */
-  private static async resolveIPFSPath(ipfsUrl: string, filename: string): Promise<string> {
-    const environment = detectEnvironment();
-    
-    if (environment === 'browser') {
-      // In browser, use IPFS URLs directly
-      return ipfsUrl;
-    } else {
-      // In Node.js, download and cache the file
-      return await WrappedCircomCircuit.downloadIPFSFile(ipfsUrl, filename);
-    }
-  }
-
   get_id(): string {
     return this.id;
   }
 
-  /**
-   * Prover backend this circuit proves with: its own `backend` setting, else the global default.
-   * arkworks is the only backend (see provers/index.ts); a circuit without `arkProverWasmPath`
-   * cannot prove and fails at init with the arkworks backend's own error.
-   */
+  /** Prover backend this circuit proves with: its own `backend` setting, else the global default (arkworks). */
   getBackendName(): ProverBackendName {
     return this.config.backend ?? getDefaultProverBackend();
   }
 
-  /** arkworks only: 'multi-thread' or 'single-thread' once initialized (see canUseArkThreads); else null. */
+  /** 'multi-thread' or 'single-thread' once initialized (see canUseArkThreads); else null. */
   getArkThreading(): 'multi-thread' | 'single-thread' | null {
     return (this.backend as any)?.threading ?? null;
   }
@@ -189,277 +184,88 @@ export class WrappedCircomCircuit implements CircuitWrapper<any> {
   }
 
   /**
-   * Initialize the circuit and resolve artifact URLs/paths.
-   * For IPFS URLs, downloads files locally in Node.js or uses URLs directly in browser.
-   * Example:
-   *   wasmPath: 'https://ipfs.io/ipfs/QmXxx...' (IPFS URL)
-   *   zkeyPath: 'https://ipfs.io/ipfs/QmYyy...' (IPFS URL)
-   *   vkeyPath: 'https://ipfs.io/ipfs/QmZzz...' (IPFS URL)
-   */
-  /**
-   * Resolve one configured artifact: IPFS URLs are downloaded to the cache in Node (cached as
-   * `<prefix>_<cid>`) and kept as URLs in the browser; anything else goes through resolvePath.
+   * Resolve one configured artifact: IPFS URLs are downloaded to the cache in Node (cached as `<prefix>_<cid>`) and
+   * kept as URLs in the browser; anything else goes through resolvePath.
    */
   private async resolveArtifact(configPath: string, prefix: string): Promise<string> {
     if (configPath.includes('/ipfs/')) {
-      const hash = configPath.split('/ipfs/')[1];
-      return await WrappedCircomCircuit.resolveIPFSPath(configPath, `${prefix}_${hash}`);
+      const cid = configPath.split('/ipfs/')[1];
+      if (!cid || cid === UNPINNED) {
+        throw new Error(
+          `circuit ${this.config.name}: the ${prefix} artifact is not pinned to IPFS for the active suite. ` +
+          `Use local artifacts (NIHILIUM_CIRCUITS_DIR=<circom-circuits/build> or WrappedCircomCircuit.fromLocalDir), ` +
+          `or pin them with scripts/upload_to_pinata.js.`,
+        );
+      }
+      if (this.environment === 'browser') return configPath;
+      return await WrappedCircomCircuit.downloadIPFSFile(configPath, `${prefix}_${cid}`);
     }
     return await resolvePath(configPath, this.environment);
   }
 
   async init(forceFetch: boolean = false): Promise<void> {
     this.resolvedWasmPath = await this.resolveArtifact(this.config.wasmPath, 'wasm');
-    this.resolvedZkeyPath = await this.resolveArtifact(this.config.zkeyPath, 'zkey');
-    if (this.config.vkeyPath) {
-      this.resolvedVkeyPath = await this.resolveArtifact(this.config.vkeyPath, 'vkey');
-    }
-
-    // // Optional preloads (not required for snarkjs.fullProve, kept for compatibility)
-    // if (this.wasmModule == null) {
-    //   this.wasmModule = await loadWasm(this.resolvedWasmPath, this.environment);
-    // }
-    // if (this.zkey == null) {
-    //   this.zkey = await loadZKey(this.resolvedZkeyPath, this.environment);
-    // }
-    if (this.config.vkeyPath && this.vkey == null) {
-      this.vkey = await loadVKey(this.resolvedVkeyPath, this.environment);
-    }
+    this.resolvedArkKeyPath = await this.resolveArtifact(this.config.arkKeyPath, 'arkkey');
 
     const backendName = this.getBackendName();
     if (!this.backend || this.backend.name !== backendName) {
       this.backend = createBackend(backendName);
     }
-    // The arkworks backend fetches its prover wasm and parses the proving key here (once). Those
-    // files are resolved lazily, so only what the chosen threading actually needs is downloaded.
+    // The prover wasm is resolved lazily, so only the build the chosen threading mode needs is downloaded.
     const prefixes = new Map([
       [this.config.arkProverWasmPath, 'ark_prover'],
       [this.config.arkProverWasmMtPath, 'ark_prover_mt'],
-      [this.config.arkKeyPath, 'arkkey'],
     ]);
     await this.backend.init({
       wasm: this.resolvedWasmPath,
-      zkey: this.resolvedZkeyPath,
+      arkKey: this.resolvedArkKeyPath,
       arkProverWasm: this.config.arkProverWasmPath,
       arkProverWasmMt: this.config.arkProverWasmMtPath,
-      arkKey: this.config.arkKeyPath,
       resolve: p => this.resolveArtifact(p, prefixes.get(p) ?? 'file'),
     });
     if (forceFetch) {
-      await Promise.all([
-        loadAsArrayBuffer(this.resolvedWasmPath),
-        loadAsArrayBuffer(this.resolvedZkeyPath),
-      ]);
+      await loadAsArrayBuffer(this.resolvedWasmPath);
     }
   }
 
-  /**
-   * Generate a zero-knowledge proof for the given inputs.
-   * Returns the proof object and public signals.
-   * Use encodeProofForContract() to convert the proof to bytes for smart contract verification.
-   */
-  async generateProof(options: ProofOptions<any>): Promise<{ rawProof?: any; circomProof?: any; proof: any; publicSignals: string[] }> {
-    if (!this.resolvedWasmPath || !this.resolvedZkeyPath) {
-      throw new Error('Circuit not initialized. Call init() first.');
+  /** Load the verifying key (on first use). */
+  private async loadVerifier(): Promise<Groth16Verifier> {
+    if (!this.verifier) {
+      if (!this.config.arkVkPath) throw new Error(`circuit ${this.config.name}: no verifying key (arkVkPath) configured`);
+      this.resolvedArkVkPath = await this.resolveArtifact(this.config.arkVkPath, 'arkvk');
+      this.verifier = new Groth16Verifier(new Uint8Array(await loadAsArrayBuffer(this.resolvedArkVkPath)));
     }
-    const { input } = options;
+    return this.verifier;
+  }
+
+  /** Generate a Groth16 proof. The proof bytes go to the Solidity verifier unchanged. */
+  async generateProof(options: ProofOptions<any>): Promise<GeneratedProof> {
     if (!this.backend || this.backend.name !== this.getBackendName()) {
       await this.init();
     }
-
-    const result = await this.backend!.fullProve(input);
-
-    /* PROOF output
-{
-  pi_a: [
-    "14565694003989163472557074743905817081282996171701122060948851524484504093842",
-    "16315538462961313252206152440050969448052709886626507664422074952754489356465",
-    "1",
-  ],
-  pi_b: [
-    [
-      "12201512584432098878959731499163466495299464015702299544102715175089727458093",
-      "7882099543071412014145879554967549153368839999504991433254464295725242343425",
-    ],
-    [
-      "6932680429713163065483328090369563164880939152261125042708485176797693378703",
-      "18258374916448149500886974189665769967948959635364324852663191400553332942953",
-    ],
-    [
-      "1",
-      "0",
-    ],
-  ],
-  pi_c: [
-    "13175579995983924985498875994838446638095739634602532988040407227278582027450",
-    "4106816848636829259116688984869270919082550390799818237113133658655478119065",
-    "1",
-  ],
-  protocol: "groth16",
-  curve: "bn128",
-}
-    */
-    return {
-      rawProof: result.proof,
-      proof: this.encodeProofForContract(result.proof),
-      circomProof: this.formatProofForSolidity(result.proof),
-      publicSignals: result.publicSignals.map(signal => "0x" + BigInt(signal).toString(16).padStart(64, '0')),
-    };
+    const result = await this.backend!.fullProve(options.input);
+    const proof = hexToBytes(result.proof);
+    if (proof.length !== PROOF_BYTES) throw new Error(`prover returned ${proof.length} proof bytes, expected ${PROOF_BYTES}`);
+    return { proof, publicSignals: result.publicSignals.map(s => toHex32(s)) };
   }
 
   /**
-   * Format circom proof object with Solidity-compatible hex strings.
-   * Converts all numeric strings to 0x-prefixed hex format.
+   * Verify a proof locally against the circuit's `.arkvk`, with the same checks as the on-chain verifier (length,
+   * encoding, subgroup membership, public-signal count, signals < r). Malformed input gives false.
    */
-  private formatProofForSolidity(proof: any): any {
-    const toHex = (value: string) => "0x" + BigInt(value).toString(16).padStart(64, '0');
-    
-    return {
-      pi_a: [toHex(proof.pi_a[0]), toHex(proof.pi_a[1])],
-      pi_b: [
-        [toHex(proof.pi_b[0][0]), toHex(proof.pi_b[0][1])],
-        [toHex(proof.pi_b[1][0]), toHex(proof.pi_b[1][1])]
-       
-      ],
-      pi_c: [toHex(proof.pi_c[0]), toHex(proof.pi_c[1])],
-      protocol: proof.protocol,
-      curve: proof.curve
-    };
-  }
-
-  fieldToIndex(field: string): number {
-    return this.signals.outputs.indexOf(field);
-  }
-
-  indexToField(index: number): string {
-    return this.signals.outputs[index];
-  }
-
-  /**
-   * Verify a zero-knowledge proof locally using the verification key.
-   * @param zkProof The proof object and public signals from generateProof()
-   *                Can accept either hex-formatted or decimal string format
-   */
-  async verifyProof(zkProof: { proof: any; publicSignals: string[] }): Promise<boolean> {
-    if (!this.vkey) {
-      throw new Error('Circuit not initialized or verification key not loaded. Call init() first.');
+  async verifyProof(zkProof: { proof: Uint8Array | string; publicSignals: string[] }): Promise<boolean> {
+    const verifier = await this.loadVerifier();
+    let proof: Uint8Array;
+    try {
+      proof = typeof zkProof.proof === 'string' ? hexToBytes(zkProof.proof) : zkProof.proof;
+    } catch {
+      return false;
     }
-    // verifyGroth16 normalizes hex and decimal scalars itself, so no pre-conversion is needed.
-    return verifyGroth16(this.vkey, zkProof.publicSignals, zkProof.proof);
+    return verifier.verify(proof, zkProof.publicSignals.map(String));
   }
 
-  /**
-   * Encode proof for smart contract verification.
-   * Converts the snarkjs proof object into a single Uint8Array matching the format expected by
-   * the Solidity verify(bytes calldata _proof, bytes32[] calldata _publicInputs) function.
-   * 
-   * Format: abi.encodePacked(uint[2] _pA, uint[2][2] _pB, uint[2] _pC)
-   * - _pA: pi_a[0], pi_a[1] (64 bytes)
-   * - _pB: pi_b[0][0], pi_b[0][1], pi_b[1][0], pi_b[1][1] (128 bytes)
-   * - _pC: pi_c[0], pi_c[1] (64 bytes)
-   * Total: 256 bytes
-   */
-  encodeProofForContract(proof: any): Uint8Array {
-    const result = new Uint8Array(256);
-    let offset = 0;
-
-    // Helper function to convert a bigint string to 32-byte big-endian Uint8Array
-    const bigIntToBytes32 = (value: string): Uint8Array => {
-      const bytes = new Uint8Array(32);
-      let bigIntValue = BigInt(value);
-      for (let i = 31; i >= 0; i--) {
-        bytes[i] = Number(bigIntValue & 0xFFn);
-        bigIntValue = bigIntValue >> 8n;
-      }
-      return bytes;
-    };
-
-    // Encode _pA (pi_a[0], pi_a[1])
-    result.set(bigIntToBytes32(proof.pi_a[0]), offset);
-    offset += 32;
-    result.set(bigIntToBytes32(proof.pi_a[1]), offset);
-    offset += 32;
-
-    //We have to swap the order of the elements in the pi_b array
-    //This is because BN254 pre-compile uses imaginary first real second,
-    //Whilst circom uses real first imaginary second
-
-    result.set(bigIntToBytes32(proof.pi_b[0][1]), offset);
-    offset += 32;
-    result.set(bigIntToBytes32(proof.pi_b[0][0]), offset);
-    offset += 32;
-    result.set(bigIntToBytes32(proof.pi_b[1][1]), offset);
-    offset += 32;
-    result.set(bigIntToBytes32(proof.pi_b[1][0]), offset);
-    offset += 32;
-
-    // Encode _pC (pi_c[0], pi_c[1])
-    result.set(bigIntToBytes32(proof.pi_c[0]), offset);
-    offset += 32;
-    result.set(bigIntToBytes32(proof.pi_c[1]), offset);
-
-    return result;
-  }
-
-  /**
-   * Decode proof from smart contract format back to circom format.
-   * Converts a 256-byte Uint8Array (from smart contract) back into the original
-   * circom proof object structure.
-   * 
-   * @param encodedProof 256-byte Uint8Array in the format: abi.encodePacked(uint[2] _pA, uint[2][2] _pB, uint[2] _pC)
-   * @returns Proof object with pi_a, pi_b, pi_c fields
-   */
-  decodeProofFromContract(encodedProof: Uint8Array): any {
-    if (encodedProof.length !== 256) {
-      throw new Error(`Invalid proof length: expected 256 bytes, got ${encodedProof.length}`);
-    }
-
-    // Helper function to convert 32-byte big-endian Uint8Array to bigint string
-    const bytes32ToBigInt = (bytes: Uint8Array): string => {
-      let value = 0n;
-      for (let i = 0; i < 32; i++) {
-        value = (value << 8n) | BigInt(bytes[i]);
-      }
-      return value.toString();
-    };
-
-    let offset = 0;
-
-    // Decode _pA (pi_a[0], pi_a[1])
-    const pi_a = [
-      bytes32ToBigInt(encodedProof.slice(offset, offset + 32)),
-      bytes32ToBigInt(encodedProof.slice(offset + 32, offset + 64)),
-      "1"
-    ];
-    offset += 64;
-
-    // Decode _pB (pi_b[0][0], pi_b[0][1], pi_b[1][0], pi_b[1][1])
-    const pi_b = [
-      [
-        bytes32ToBigInt(encodedProof.slice(offset, offset + 32)),
-        bytes32ToBigInt(encodedProof.slice(offset + 32, offset + 64))
-      ],
-      [
-        bytes32ToBigInt(encodedProof.slice(offset + 64, offset + 96)),
-        bytes32ToBigInt(encodedProof.slice(offset + 96, offset + 128))
-      ],
-      ["1", "0"]
-    ];
-    offset += 128;
-
-    // Decode _pC (pi_c[0], pi_c[1])
-    const pi_c = [
-      bytes32ToBigInt(encodedProof.slice(offset, offset + 32)),
-      bytes32ToBigInt(encodedProof.slice(offset + 32, offset + 64)),
-      "1"
-    ];
-
-    return {
-      pi_a,
-      pi_b,
-      pi_c,
-      protocol: "groth16",
-      curve: "bn128"
-    };
+  /** True when the verifying key comes from an `ark-setup dev` (INSECURE, single-party) setup. */
+  async isInsecureDevSetup(): Promise<boolean> {
+    return (await this.loadVerifier()).insecureDevSetup;
   }
 }

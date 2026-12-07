@@ -9,9 +9,9 @@ const src = (p) => fileURLToPath(new URL(p, import.meta.url));
 // NOT: it inlines only @nihilium/* (which are unpublished, so there is no choice) and leaves every
 // published dependency external, to be resolved from node_modules at runtime.
 //
-// That is the whole point. snarkjs' node entry spawns worker_threads and reads circuit files from
-// disk; bundling it into a single ESM file re-plumbs that logic and breaks it. Leaving it external
-// lets it run its own environment detection, which is the thing it is good at.
+// That is the whole point. A dependency with environment-specific behaviour (worker spawning, file
+// access, wasm loading) keeps running its own environment detection instead of having it re-plumbed
+// by a bundler.
 /**
  * Packages that must be **bundled** rather than externalized, because their ESM/CJS interop breaks
  * under Node's own resolver.
@@ -19,16 +19,11 @@ const src = (p) => fileURLToPath(new URL(p, import.meta.url));
  * Rollup emits ESM `import` syntax for externals, so Node has to infer named exports across a CJS
  * boundary with cjs-module-lexer. For these it infers wrongly:
  *
- *   - crypto-js, fixed-merkle-tree, poseidon-lite are CJS-only; a `fixed-merkle-tree` import came
- *     back as a non-constructor ("X0 is not a constructor").
- *   - @zk-kit/eddsa-poseidon is itself ESM, but its ESM build does
- *     `import { blake2bFinal } from "blakejs"` — a CJS package — and Node rejects that named
- *     import. `node -e "import('@zk-kit/eddsa-poseidon')"` fails on its own, with no bundler
- *     involved, so this is the package's bug and not something this build introduced.
+ *   - crypto-js, fixed-merkle-tree and poseidon-lite (the ZKEmail email hash) are CJS-only; a
+ *     `fixed-merkle-tree` import came back as a non-constructor ("X0 is not a constructor").
  *
- * Bundling hands the interop to Vite's commonjs plugin, which gets it right. All four are pure
- * computation with no runtime environment behaviour, so nothing is lost — unlike snarkjs, which
- * must stay external precisely because it does spawn workers and read files.
+ * Bundling hands the interop to Vite's commonjs plugin, which gets it right. All three are pure
+ * computation with no runtime environment behaviour, so nothing is lost.
  *
  * Determined empirically by importing every external under plain `node`; `npm run deps:node`
  * reports what the build reaches for. A new dependency that fails that import belongs here.
@@ -37,18 +32,14 @@ const INLINE = [
     'crypto-js',
     'fixed-merkle-tree',
     'poseidon-lite',
-    '@zk-kit/eddsa-poseidon',
-    // The CJS package whose named exports @zk-kit/eddsa-poseidon fails to import; inlining the
-    // dependent is only half the fix, since it then imports blakejs from our own bundle.
-    'blakejs',
 ];
 
 export default defineConfig({
   resolve: {
-    // 'node' first, so snarkjs resolves to ./main.js rather than ./build/browser.esm.js. The
-    // browser build creates its prover worker from a Blob -- `new Worker("blob:nodedata:...")` --
-    // and Node's Worker accepts only file paths and data: URLs. That failure appears at fullProve,
-    // never at import, so it is invisible to any test that does not actually prove.
+    // 'node' first, so dependencies with separate node and browser entries resolve to the node one.
+    // Browser entries tend to create workers from Blob URLs -- `new Worker("blob:nodedata:...")` --
+    // and Node's Worker accepts only file paths and data: URLs. Such a failure appears at proving
+    // time, never at import, so it is invisible to any test that does not actually prove.
     conditions: ['node', 'import', 'module', 'default'],
     alias: [
       // Order matters: the /types subpath must precede the bare package.
@@ -56,11 +47,10 @@ export default defineConfig({
       {
         // Source, not dist -- and specifically the *browser* source entry. Both prebuilt entries
         // are traps for a Node build:
-        //   - dist/browser/index.browser.mjs already has snarkjs-browser inlined by core's own
-        //     build, so re-bundling it keeps the Blob-Worker path this config exists to avoid.
-        //   - dist/index.js (core's node build) exports the real Processor, which imports
-        //     @nihilium/dlog-solver-rs -- an unpublished NAPI native addon. Anyone installing this
-        //     package from npm could not resolve it.
+        //   - dist/browser/index.browser.mjs is already bundled for the browser by core's own
+        //     build, so re-bundling it keeps browser-only code paths this config exists to avoid.
+        //   - dist/index.js (core's node build) exports the real Processor and the other server
+        //     pieces, which have no place in a client SDK.
         //
         // `index.browser.ts` is `common_index` plus stubs for Processor/DataStream/Persistence:
         // despite the name it is really "the client surface without the server pieces", which is

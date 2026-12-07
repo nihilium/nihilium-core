@@ -126,7 +126,8 @@ export abstract class CompiledChainedProofCollection {
                 proof_counter++;
             }
             if(action.action === ACTION_CHAIN_PROOF_VERIFY) {
-                proof_state = await this.chainedProof.solidity_dryrun_chain_proof_verify(proof_state, BigInt(action.params.mask), true)
+                // Only a dry run may skip the verifier; the processor's check (dryrun = false) must run every proof.
+                proof_state = await this.chainedProof.solidity_dryrun_chain_proof_verify(proof_state, BigInt(action.params.mask), dryrun)
             }
             if(action.action === ACTION_PASS_SIGNAL) {
                 proof_state = await this.chainedProof.solidity_dryrun_chain_pass_signal(proof_state, 
@@ -148,9 +149,9 @@ export abstract class CompiledChainedProofCollection {
             }
             console.log('Solidity dryrun',action.action, proof_state.current_hash)
         }
-        console.log('Solidity dryrun final root: ', toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.SNARK_FIELD_SIZE))
+        console.log('Solidity dryrun final root: ', toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS))
         //TODO make sure it is within field
-        return toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.SNARK_FIELD_SIZE)
+        return toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS)
     }
 
     async getUnsealRoot(dryrun: boolean = true, proofs: any[] = [], public_inputs: any[][] = []): Promise<string> {
@@ -203,7 +204,7 @@ export abstract class CompiledChainedProofCollection {
         // }
 
       
-        // return toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.SNARK_FIELD_SIZE);
+        // return toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS);
     }
 
     getProofOrder(): string[] {

@@ -7,10 +7,6 @@
         "url": "http://localhost:7545",
         "chainId": 1337
     },
-    "avax-testnet": {
-        "url": "https://api.avax-test.network/ext/bc/C/rpc",
-        "chainId": 43113
-    },
     "arbitrum-sepolia": {
         "url": "https://sepolia-rollup.arbitrum.io/rpc",
         "chainId": 421614
@@ -20,7 +16,7 @@
         "chainId": 42161
     },
     "sepolia": {
-        "url": "https://rpc.sepolia.ethpandaops.io",
+        "url": "https://ethereum-sepolia-rpc.publicnode.com",
         "chainId": 11155111
     }
 }

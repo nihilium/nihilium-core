@@ -13,8 +13,8 @@ const AUTOGEN_WARNING =
 const NETWORKS = {
   testnet: {
     chainId: 11155111,
-    rpcUrl: "https://rpc.sepolia.org",
-    processorRegistry: "0xedaDebF2A07Eea488edc47e2A00eE9c521e3C743",
+    rpcUrl: "https://ethereum-sepolia-rpc.publicnode.com",
+    processorRegistry: "0xB854C5F10fc3a2D706CC108F9818Be9a977dFb52",
   },
 } as const;
 
@@ -27,7 +27,7 @@ type NetworkName = keyof typeof NETWORKS;
  * works no matter where the CLI is installed or run from. Uses the unified
  * variable names shared with the processor and datastream-server apps.
  *
- * The Baby Jubjub keys (HE + EdDSA signing) are freshly generated on each run so
+ * The key secrets (HE + Schnorr signing, Bandersnatch) are freshly generated on each run so
  * the file is usable out of the box; every generated value carries a warning
  * comment that it must be replaced for anything beyond local testing.
  */
@@ -62,12 +62,14 @@ CHAIN_ID=${chainId}
 # Ethereum private key used to sign transactions for the processor account
 PROCESSOR_PRIVATE_KEY=0x...
 
-# Baby Jubjub private key(s) for Homomorphic Encryption (ECElGamal).
+# Key secret(s) for Homomorphic Encryption (ElGamal over Bandersnatch): 0x-hex,
+# at least 16 bytes; the key pair is derived from the secret (HKDF, purpose "he").
 # Comma-separated if you have more than one, e.g. 0xaaa...,0xbbb...
 ${AUTOGEN_WARNING}
 PROCESSOR_HE_PRIVATE_KEYS=${heKey}
 
-# Baby Jubjub private key(s) for EdDSA signing.
+# Key secret(s) for Schnorr signing (Bandersnatch): 0x-hex, at least 16 bytes;
+# the key pair is derived from the secret (HKDF, purpose "signing").
 # Comma-separated for multiple.
 ${AUTOGEN_WARNING}
 PROCESSOR_SIGNING_PRIVATE_KEYS=${processorSigningKey}
@@ -92,7 +94,7 @@ PROCESSOR_GRACE_PERIOD_SECONDS=86400
 # Ethereum private key used to sign transactions for the datastream account
 DATASTREAM_PRIVATE_KEY=0x...
 
-# Baby Jubjub private key(s) for EdDSA signing.
+# Key secret(s) for Schnorr signing (Bandersnatch): 0x-hex, at least 16 bytes.
 # Comma-separated for multiple.
 ${AUTOGEN_WARNING}
 DATASTREAM_SIGNING_PRIVATE_KEYS=${datastreamSigningKey}
@@ -151,7 +153,7 @@ export async function handler(argv: unknown): Promise<void> {
     writeFileSync(target, buildEnvTemplate(network), { encoding: "utf8" });
 
     printSuccess(`Wrote example environment file to ${output}.`);
-    printInfo("Baby Jubjub signing/HE keys were auto-generated — replace them before production use.");
+    printInfo("Signing/HE key secrets were auto-generated — replace them before production use.");
     printInfo("Fill in the remaining keys and addresses, then rename it to .env (or copy the values).");
   } catch (e) {
     printException(e, "Failed to write example environment file");

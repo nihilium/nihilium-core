@@ -155,7 +155,6 @@ node_modules/*
 apps/datastream-server/.env-ganache
 packages/core/anvil-state.json
 packages/core/scripts/deployed-contracts-bytecode-31337.json
-packages/core/scripts/deployed-contracts-bytecode-43113.json
 x19xlookupTable.json
 apps/processor/.env.anvil
 apps/processor/.env.avax
@@ -169,3 +168,17 @@ packages/.DS_Store
 apps/datastream-server/.env.ganance
 nihilium_whitepaper_v0_5.txt
 nihilium_whitepaper_v0_5.md
+# Processor/registry key material must never be committed
+apps/registry-manager/.env.processor*
+packages/zkp-circuits/dist-browser-temp/
+packages/registry/cache/
+
+# Circuit build outputs (scripts/build_circuit.sh). The dev setup is deterministic, so the proving keys, r1cs and
+# witness generators are regenerated, not committed; only the verifying keys and verifier contracts are tracked.
+packages/zkp-circuits/circom-circuits/build/**
+!packages/zkp-circuits/circom-circuits/build/*/
+!packages/zkp-circuits/circom-circuits/build/*/*.arkvk
+!packages/zkp-circuits/circom-circuits/build/*/*.vk.json
+!packages/zkp-circuits/circom-circuits/build/*/*.sol
+packages/zkp-circuits/circom-circuits/build/groth16_smoke/
+packages/zkp-circuits/circom-circuits/build/test/

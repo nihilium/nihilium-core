@@ -1,6 +1,6 @@
 import { detectEnvironment, loadAsArrayBuffer } from '../wasm-loader';
 import { WitnessCalculator } from '../witness/calculator';
-import type { BackendArtifacts, Groth16Backend } from './types';
+import type { ArkProofResult, BackendArtifacts, Groth16Backend } from './types';
 
 export type ArkThreading = 'multi-thread' | 'single-thread';
 
@@ -51,15 +51,12 @@ async function loadArkModule(threading: ArkThreading, proverWasm: string): Promi
 }
 
 /**
- * arkworks Groth16 (wasm) over the existing circom circuit artifacts. The witness comes from the
- * circom `.wasm` through the in-repo `WitnessCalculator`, which reproduces the `.wtns` bytes
- * circom_runtime produced byte for byte, so proofs still verify against the unchanged zkey and the
- * already-deployed verifiers. The proving key is parsed once and kept inside the wasm `ArkProver`.
+ * arkworks Groth16 (wasm, BLS12-381). The witness comes from the circom `.wasm` through the in-repo
+ * `WitnessCalculator`; the `.arkkey` proving key is parsed once and kept inside the wasm `ArkProver`.
  *
- * Threading is chosen at init: multi-thread on a cross-origin isolated page when the MT prover
- * wasm is configured, else single-thread. The multi-threaded path loads the compressed arkworks
- * key (8 MB smaller than the zkey; decompressed in parallel, ~1 s); the single-threaded path
- * loads the zkey, because decompressing on one thread (~5 s) costs more than the download saves.
+ * Threading is chosen at init: multi-thread on a cross-origin isolated page when the MT prover wasm is configured,
+ * else single-thread. Both load the same uncompressed `.arkkey` (deserialised without point validation, so it is
+ * fast on one thread too; the key's integrity comes from its pinned content hash).
  */
 export class ArkworksBackend implements Groth16Backend {
   readonly name = 'arkworks' as const;
@@ -84,7 +81,7 @@ export class ArkworksBackend implements Groth16Backend {
     if (!proverWasmConfig) {
       throw new Error('arkworks backend: no prover wasm configured (CircuitConfigCircom.arkProverWasmPath / IPFS "ark_prover.wasm")');
     }
-    const key = threading === 'multi-thread' && a.arkKey ? await a.resolve(a.arkKey) : a.zkey;
+    const key = a.arkKey;
     const proverWasm = await a.resolve(proverWasmConfig);
 
     const ark = await loadArkModule(threading, proverWasm);
@@ -105,7 +102,12 @@ export class ArkworksBackend implements Groth16Backend {
     this.threading = threading;
   }
 
-  async fullProve(input: any) {
+  /** True when the key came from `ark-setup dev` (toxic waste derivable from a public seed). */
+  get insecureDevSetup(): boolean {
+    return !!this.prover?.insecureDevSetup;
+  }
+
+  async fullProve(input: any): Promise<ArkProofResult> {
     if (!this.prover) throw new Error('arkworks backend not initialized');
     const wtns: Uint8Array = await this.witnessCalculator.calculateWTNSBin(input);
     return JSON.parse(this.prover.prove(wtns));

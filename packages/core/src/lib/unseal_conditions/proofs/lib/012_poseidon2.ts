@@ -3,9 +3,9 @@ import { UnsealConditionProof } from "../types";
 
 
 /**
- * The very first proof usually take in the chain.
- * Provides a merkle proof of a datastream
- * Wraps circuit top_level_merkle_proof
+ * Knowledge of a preimage: publicSignals = [input0, input1?, input2?, expectedHash], where expectedHash is the
+ * suite's Poseidon2 sponge (domain USER_PREIMAGE) over the present inputs (zero = absent).
+ * Wraps contracts/proofs/Poseidon2.sol (Poseidon2Verifier).
  */
 export const Poseidon2Verifier = new UnsealConditionProof({
     name: "Poseidon2Verifier",

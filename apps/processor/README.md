@@ -91,8 +91,8 @@ Registering the processor is a separate process; use the registry-manager projec
 ```
 PORT=3006
 NODE_ENV=development
-RPC_URL=https://api.avax-test.network/ext/bc/C/rpc
-CHAIN_ID=43113
+RPC_URL=https://sepolia-rollup.arbitrum.io/rpc
+CHAIN_ID=421614
 CHAINED_PROOF_CONTRACT_ADDRESS=0x...
 OPENING_PROOF_ADDRESS=0x...
 PRIVATE_KEY=0x...

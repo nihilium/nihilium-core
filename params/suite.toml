@@ -1,0 +1,28 @@
+# Active Nihilium cryptographic suite. This file is the single switch point for repo-wide parameter
+# changes; see params/README.md. Everything generated from it is checked by `npm run check:generated`.
+[suite]
+id = 1
+name = "NIH-BLS12381-BANDERSNATCH-P2T3-v1"
+field = "field/bls12_381_fr.toml"
+curve = "curve/bandersnatch.toml"
+domains = "domains.toml"
+
+[hash]
+kind = "poseidon2"
+source_dir = "hash/poseidon2/horizenlabs-055bde3f"
+instance_file = "poseidon2_instance_bls12.rs"
+instance_sha256 = "648d7fbc7be21aac9fae3e30e79f547081daefbe1cd93930713ee31ea90adfcb"
+# Active permutation width. t=2 and t=4 constants are also extracted for the upstream KATs, so a
+# width change is a one-line edit here plus regeneration.
+t = 3
+sbox_degree = 5
+rounds_f = 8
+rounds_p = 56
+sponge = "p2-sponge-v1"
+
+[dlog]
+# Exponential-ElGamal message chunking (must match NihiliumCore(bits_per_chunk, num_chunks)).
+bits_per_chunk = 31
+num_chunks = 8
+# Decrypted chunk values are < 2^decode_bits (a 31-bit chunk plus one homomorphic addition).
+decode_bits = 32

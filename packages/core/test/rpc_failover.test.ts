@@ -11,7 +11,7 @@ import {
     createRpcProvider, parseRpcEndpoints, FailoverJsonRpcProvider,
 } from "../src/lib/rpc_provider";
 
-const CHAIN_ID = 43113;
+const CHAIN_ID = 421614;
 const PRIMARY_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
 /**

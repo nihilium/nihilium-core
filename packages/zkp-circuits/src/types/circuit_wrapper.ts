@@ -1,33 +1,25 @@
-//import { InputMap } from "@noir-lang/noir_js";
-
 export interface CircuitConfig {
   
   environment: 'node' | 'browser';
 }
 
-/**
- * Only arkworks. The snarkjs backend was removed because snarkjs is GPL-3.0 and this package is
- * bundled into the published browser SDK; snarkjs is now a dev-only oracle for differential tests.
- * The union is kept (rather than dropping the setting entirely) so existing call sites keep compiling.
- */
+/** The Groth16 prover: arkworks (BLS12-381) is the only one. */
 export type ProverBackendName = 'arkworks';
 
 export interface CircuitConfigCircom {
   name: string;
-  /** Groth16 prover; defaults to the global default (see setDefaultProverBackend), arkworks unless changed. */
+  /** Groth16 prover; defaults to the global default (see setDefaultProverBackend). */
   backend?: ProverBackendName;
+  /** circom witness generator */
   wasmPath: string;
-  zkeyPath: string;
-  vkeyPath?: string;
-  /** arkworks backend: prover wasm, single-threaded build */
+  /** arkworks proving key (`.arkkey`, from `ark-setup`) */
+  arkKeyPath: string;
+  /** arkworks verifying key (`.arkvk`); needed for verifyProof */
+  arkVkPath?: string;
+  /** arkworks prover wasm, single-threaded build */
   arkProverWasmPath?: string;
-  /** arkworks backend: prover wasm, multi-threaded build (used on cross-origin isolated pages) */
+  /** arkworks prover wasm, multi-threaded build (used on cross-origin isolated pages) */
   arkProverWasmMtPath?: string;
-  /** arkworks backend: compressed arkworks proving key (used by the multi-threaded path; zkey otherwise) */
-  arkKeyPath?: string;
-  signalsPath?: string;
-  publicInputs?: string[];
-  publicOutputs?: string[];
 }
 
 

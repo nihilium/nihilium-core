@@ -4,6 +4,7 @@ import * as path from "path";
 import * as hre from "hardhat";
 import * as dotenv from "dotenv";
 import { VERIFIER_CONFIGS, PROXY_CONFIGS } from "./static_contracts";
+import { assertEip2537, assertSetupAllowed } from "./preflight";
 dotenv.config();
 
 // Interface for deployed contract data
@@ -42,10 +43,15 @@ async function deployContract(
     //const nonce = await deployer.provider?.getTransactionCount(deployer.address, "pending");
     const factory = await (hre as any).ethers.getContractFactory(factoryName, deployer);
     console.log(`Nonce: ${nonce}`);
-    // Deploy with explicit gas settings
+    // Gas from an estimate plus 20% headroom: deploy costs differ a lot between chains (code deposit pricing), so a
+    // fixed limit runs out on some of them. Capped at the per-transaction limit of 2^24 (EIP-7825).
+    const deployTx = await factory.getDeployTransaction(...args);
+    const estimate = await deployer.provider!.estimateGas({ ...deployTx, from: deployer.address });
+    const gasLimit = [(estimate * 120n) / 100n, 16_777_216n].reduce((a, b) => (a < b ? a : b));
+    console.log(`Gas estimate: ${estimate}, limit: ${gasLimit}`);
     const contract = await factory.deploy(...args, {
         gasPrice: gasPrice,
-        gasLimit: 6000000,
+        gasLimit: gasLimit,
         nonce: nonce
     });
     await contract.waitForDeployment();
@@ -230,6 +236,9 @@ async function main() {
     console.log(`Deploying contracts with account: ${wallet.address}`);
     console.log(`Using RPC URL: ${rpcUrl} with Chain ID: ${chainId}`);
 
+    assertSetupAllowed(chainId, [...VERIFIER_CONFIGS, ...PROXY_CONFIGS].map((c) => c.contractPath));
+    await assertEip2537(provider, chainId);
+
     // It's good practice to compile contracts before deployment
     console.log("Compiling contracts with Hardhat...");
     await hre.run("compile", { force: true });
@@ -344,7 +353,7 @@ async function main() {
         }
     }
 
-    // --- DEPLOY CORE CThis file that is now selectedONTRACTS ---
+    // --- DEPLOY CORE CONTRACTS ---
 
     // EmpheralMerkleTreeKeccak
     const empheralName = "EmpheralDualMerkleTreeKeccak";
@@ -397,8 +406,7 @@ async function main() {
     const chainedProofName = "ChainedProofV2";
     const chainedProofBytecode = getContractBytecode(`contracts/${chainedProofName}.sol/${chainedProofName}`);
     if (needsRedeployment(chainedProofName, chainedProofBytecode, existingDeployments, existingBytecodeMap)) {
-        // We need to provide two verifier addresses for ChainedProof.
-        // We'll use validated_sig_he_add for both as a default. This can be changed later.
+        // ChainedProofV2 takes two verifier addresses; both are the opening proof verifier.
         const chainedProof = await deployContract(
             chainedProofName,
             `contracts/${chainedProofName}.sol:${chainedProofName}`,

@@ -1,0 +1,20 @@
+{
+  "ProcessorRegistry": {
+    "address": "0xB854C5F10fc3a2D706CC108F9818Be9a977dFb52",
+    "deployer": "0x91B24a8c70dc2Cfc5FA26288F127b8bbDC09F224",
+    "tx": "0x8811e11c54480109b7468b9a13598b1f74da9e3e376d4cb11ff6b62940da4a0c",
+    "block": 12284698,
+    "note": "Deployed with ethers and an explicit gas limit (18.75M used): forge script's local gas estimate is far too low on Sepolia's code-deposit pricing.",
+    "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+    "rewardRecipient": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+    "slashingAuthority": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+    "rolesTransferred": {
+      "reason": "The deployer key was exposed in git history (apps/registry-manager/.env.processor1, commit 803580e); all roles moved off it.",
+      "txs": [
+        "0x27f356db1cf82edc10e5fbeab04e7e5ad9dac5e1ccedf0bdb9411dd5d9f38a11",
+        "0x80fef0d61c0408a327bdea35fdca9057c1910a336e0532f2045fcc724ba74d8b",
+        "0xd3459004b3050ad2039f132412d43f0bfdc39aeb6982d02410722b1c0aaaad3f"
+      ]
+    }
+  }
+}

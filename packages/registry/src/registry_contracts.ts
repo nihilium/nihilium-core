@@ -7,8 +7,9 @@ export type RegistryContracts = {
     }
 }
 export const registryContracts: RegistryContracts = {
-    43113: {
-        processorRegistry: "0x4a1eA4216eC4e45B1E1668586f8fd53F19F1b465",
+    // Sepolia (see deployments-11155111.json). Datastream and condition-verifier registries are not deployed yet.
+    11155111: {
+        processorRegistry: "0xB854C5F10fc3a2D706CC108F9818Be9a977dFb52",
         datastreamRegistry: "0x0000000000000000000000000000000000000000",
         conditionVerifierRegistry: "0x0000000000000000000000000000000000000000",
     },

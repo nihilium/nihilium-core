@@ -11,13 +11,14 @@ export const arkProverWasm = {
     multi: path.join(ARK_DIR, "pkg-web-mt", "groth16_ark_bg.wasm"),
 };
 
-/** Local build artifacts; sha-identical to the IPFS-pinned ones in src/ipfsrefs. */
+/** Local `scripts/build_circuit.sh` artifacts (the same files upload_to_pinata.js pins). */
 export function artifacts(circuit: string) {
     const dir = path.join(BUILD_DIR, circuit);
     return {
+        dir,
         wasm: path.join(dir, `${circuit}_js`, `${circuit}.wasm`),
-        zkey: path.join(dir, "groth16_pkey.zkey"),
-        vkey: path.join(dir, "groth16_vkey.json"),
+        arkkey: path.join(dir, `${circuit}.arkkey`),
+        arkvk: path.join(dir, `${circuit}.arkvk`),
     };
 }
 
@@ -26,10 +27,4 @@ export function fixture(circuit: string) {
         input: JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, `${circuit}.input.json`), "utf8")),
         wtnsPath: path.join(FIXTURE_DIR, `${circuit}.wtns`),
     };
-}
-
-export async function calculateWtns(wasmPath: string, input: any): Promise<Uint8Array> {
-    const { WitnessCalculatorBuilder } = require("circom_runtime");
-    const wc = await WitnessCalculatorBuilder(fs.readFileSync(wasmPath));
-    return wc.calculateWTNSBin(input, true);
 }

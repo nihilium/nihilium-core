@@ -24,16 +24,16 @@ export interface ProcessorConfig {
   ethPrivateKey: string;
 
   /**
-   * Zero or more Baby Jubjub private keys used for Homomorphic Encryption
-   * (ECElGamal composite-key sealing, §6.2).
-   * Each key is a 0x-prefixed 32-byte hex scalar.
+   * Zero or more HE key secrets (exponential ElGamal over Bandersnatch, composite-key
+   * sealing, §6.2). Each is 0x-prefixed hex (at least 16 bytes); the key pair is
+   * deriveKeypair(secret, "he").
    */
   hePrivateKeys: string[];
 
   /**
-   * Zero or more Baby Jubjub private keys used for EdDSA signing
-   * (sealing commitments, §6.4).
-   * Each key is a 0x-prefixed 32-byte hex scalar.
+   * Zero or more signing key secrets (Schnorr over Bandersnatch, sealing commitments,
+   * §6.4). Each is 0x-prefixed hex (at least 16 bytes); the key pair is
+   * deriveKeypair(secret, "signing").
    */
   signingPrivateKeys: string[];
 

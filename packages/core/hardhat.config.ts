@@ -43,18 +43,15 @@ const config: HardhatUserConfig = {
       chainId: 31337
     },
     hardhat: {
-      chainId: 1337
+      chainId: 1337,
+      // EIP-2537 (BLS12-381 precompiles) is needed by every Groth16 verifier.
+      hardfork: "prague"
     },
     ganache: {
       url: "http://localhost:7545",
       chainId: 1337,
       gasPrice: 20000000000, // 20 Gwei
       gas: 6000000
-    },
-    "avax-testnet": {
-      url: "https://api.avax-test.network/ext/bc/C/rpc",
-      chainId: 43113,
-      accounts: process.env.PRIVATE_KEY ? [process.env.PRIVATE_KEY] : [],
     },
     "arbitrum-sepolia": {
       url: "https://sepolia-rollup.arbitrum.io/rpc",

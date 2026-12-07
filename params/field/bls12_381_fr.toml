@@ -1,0 +1,5 @@
+# Scalar field of BLS12-381 = base field of Bandersnatch = the circom/Groth16 constraint field.
+name = "BLS12-381 Fr"
+modulus = "52435875175126190479447740508185965837690552500527637822603658699938581184513"
+bits = 255
+source = "ark-bls12-381 = 0.5.0 (Fr)"

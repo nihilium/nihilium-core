@@ -12,7 +12,14 @@ class ArkProver {
         wasm.__wbg_arkprover_free(ptr, 0);
     }
     /**
-     * Accepts a snarkjs `.zkey` or a native ark key (see `arkkey`), detected by magic bytes.
+     * @returns {boolean}
+     */
+    get insecureDevSetup() {
+        const ret = wasm.arkprover_insecureDevSetup(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Accepts an `.arkkey` (v2, BLS12-381).
      * @param {Uint8Array | number[]} key
      */
     constructor(key) {
@@ -34,8 +41,8 @@ class ArkProver {
         return ret >>> 0;
     }
     /**
-     * `prove` with fixed blinding factors (decimal strings), to reproduce a snarkjs proof bit for
-     * bit. Testing only, so absent from the browser builds: reusing `r`, `s` leaks the witness.
+     * `prove` with fixed blinding factors (decimal strings), to compare with the native prover bit for bit.
+     * Testing only, so absent from the browser builds: reusing `r`, `s` leaks the witness.
      * @param {Uint8Array | number[]} wtns
      * @param {string} r
      * @param {string} s
@@ -74,7 +81,8 @@ class ArkProver {
         }
     }
     /**
-     * Proves from a circom `.wtns` buffer; returns `JSON.stringify({proof, publicSignals})`.
+     * Prove from a circom `.wtns` buffer. Returns `JSON.stringify({ proof: "0x" + 512-byte EIP-2537 hex,
+     * publicSignals: [decimal...] })`.
      * @param {Uint8Array | number[]} wtns
      * @returns {string}
      */
@@ -101,6 +109,37 @@ class ArkProver {
 }
 if (Symbol.dispose) ArkProver.prototype[Symbol.dispose] = ArkProver.prototype.free;
 exports.ArkProver = ArkProver;
+
+/**
+ * Verify an EIP-2537 proof against an `.arkvk`. Public signals are decimal or hex strings. Returns false for any
+ * malformed input.
+ * @param {Uint8Array | number[]} vk
+ * @param {Uint8Array | number[]} proof
+ * @param {string[]} public_signals
+ * @returns {boolean}
+ */
+function verifyProof(vk, proof, public_signals) {
+    let ptr0, len0, ptr1, len1, ptr2, len2;
+    try {
+        ptr0 = passArray8ToWasm0(vk, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passArray8ToWasm0(proof, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+        ptr2 = passArrayJsValueToWasm0(public_signals, wasm.__wbindgen_malloc);
+        len2 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.verifyProof(ptr0, len0, ptr1, len1, ptr2, len2);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
+}
+exports.verifyProof = verifyProof;
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -124,6 +163,14 @@ function __wbg_get_imports() {
         __wbg___wbindgen_is_undefined_be5b34249ff1fc15: function(arg0) {
             const ret = arg0 === undefined;
             return ret;
+        },
+        __wbg___wbindgen_string_get_7ce8eee7fd327545: function(arg0, arg1) {
+            const obj = arg1;
+            const ret = typeof(obj) === 'string' ? obj : undefined;
+            var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         },
         __wbg___wbindgen_throw_4c88d8bf264fd984: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
@@ -233,6 +280,14 @@ function getArrayU8FromWasm0(ptr, len) {
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
 }
 
+let cachedDataViewMemory0 = null;
+function getDataViewMemory0() {
+    if (cachedDataViewMemory0 === null || cachedDataViewMemory0.buffer.detached === true || (cachedDataViewMemory0.buffer.detached === undefined && cachedDataViewMemory0.buffer !== wasm.memory.buffer)) {
+        cachedDataViewMemory0 = new DataView(wasm.memory.buffer);
+    }
+    return cachedDataViewMemory0;
+}
+
 function getStringFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return decodeText(getUint8ArrayMemory0().subarray(ptr, ptr + len));
@@ -263,6 +318,16 @@ function passArray8ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 1, 1) >>> 0;
     getUint8ArrayMemory0().set(arg, ptr / 1);
     WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArrayJsValueToWasm0(array, malloc) {
+    const ptr = malloc(array.length * 4, 4) >>> 0;
+    for (let i = 0; i < array.length; i++) {
+        const add = addToExternrefTable0(array[i]);
+        getDataViewMemory0().setUint32(ptr + 4 * i, add, true);
+    }
+    WASM_VECTOR_LEN = array.length;
     return ptr;
 }
 

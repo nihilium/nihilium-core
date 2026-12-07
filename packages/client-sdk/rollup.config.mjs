@@ -101,10 +101,7 @@ export default {
         'node:wasi': false,
         'node:webstreams': false,
         // Fix the process/browser resolution
-        'process/browser': 'process/browser.js',
-        '@aztec/bb.js': '@aztec/bb.js/dest/browser/index.js',
-        '@noir-lang/acvm_js': '@noir-lang/acvm_js/web/acvm_js.js',
-        '@noir-lang/noirc_abi': '@noir-lang/noirc_abi/web/noirc_abi_wasm.js'
+        'process/browser': 'process/browser.js'
       }
     }),
     nodePolyfills({

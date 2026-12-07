@@ -5,7 +5,7 @@ This repo is a product of almost 7 years of trial and error and thus has artifac
 - some namings are still odd due to a history of concept changes
 - some tests are not working or hold old code reference
 - not every package works outright
-- Noir code is of an older iteration of the protocol, but still largely aligned, no longer used.
+- Release 2.0 moved all cryptography from BN254 / BabyJubJub to BLS12-381 / Bandersnatch (see *Cryptography* below).
 
 
 However, it does show the code that produces the results from the paper. 
@@ -24,19 +24,36 @@ https://recovery.nihilium.io
 
 The core circuit can be found in: /packages/zkp-circuits/circom-circuits/circuits/nihilium_core.circom
   
-The combinational threshold encryption can be found here: /packages/zkp-circuits/src/utils/dte.ts
+The combinational threshold encryption can be found here: /packages/crypto-rs/src/dte.rs (wrapped by /packages/zkp-circuits/src/utils/dte_hard.ts)
 
-Starting point for full circle test is: /packages/privacy-lib/test/full.test.ts
+Starting point for full circle test is: /packages/core/test/full.test.ts
 
 Note to the above: there is still a lot of mentions of shamir, this was origanlly used and to be implemented in the client-sdk. As the combinational threshold encryption became integeral to the core protocol this is now moved into the privacy. Leaving the client SDK quite empty.
 
 # Nihilium Core
 
-A privacy-preserving computation system built with zero-knowledge proofs. Data is encrypted using homomorphic encryption on the Baby Jubjub curve, stored in on-chain Merkle trees, and unlocked only when configurable unseal conditions are satisfied — all verified via ZKP circuits written in Circom (Groth16).
+A privacy-preserving computation system built with zero-knowledge proofs. Data is encrypted using homomorphic encryption on the Bandersnatch curve, stored in on-chain Merkle trees, and unlocked only when configurable unseal conditions are satisfied — all verified via ZKP circuits written in Circom and proven with Groth16 on BLS12-381 (arkworks).
+
+## Cryptography
+
+| | |
+|---|---|
+| Proof system | Groth16 on **BLS12-381**, arkworks end to end (`packages/groth16-ark`): setup, keys, proving (wasm, single- and multi-threaded), verification, Solidity verifier generation. Circom is used only as the compiler. |
+| On-chain verification | EIP-2537 BLS12-381 precompiles (Prague). Every target chain must have them; `deploy_static.ts` checks before deploying. |
+| Curve | **Bandersnatch** (twisted Edwards over the BLS12-381 scalar field), prime-order subgroup only. Untrusted points are checked with a witness Q such that P = 4·Q. |
+| Hash | **Poseidon2**, HorizenLabs BLS12-381 instance (t = 3), in the `p2-sponge-v1` sponge with a domain id per use |
+| Signatures | Schnorr over Bandersnatch |
+| Encryption | Exponential ElGamal on 31-bit chunks (processor shares), ECIES with HKDF-SHA256 + AES-256-GCM (vault) |
+| Off-chain implementation | Rust (`packages/crypto-rs`), compiled to wasm for Node and browsers |
+| Parameters | One registry under `params/`; `nihilium-codegen` generates the Rust, circom, Solidity and TypeScript constants from it. `params/README.md` describes how to switch parameters repo-wide. |
+
+The ZKEmail and ZKPassport integrations use their upstream circuits, which stay on BN254.
+
+The circuit keys in the repository come from a deterministic **development** setup (`INSECURE_DEV_SETUP = true` in the verifiers): anyone can forge proofs for them. Production keys come from the multi-party ceremony in `packages/groth16-ark/CEREMONY.md` (`ark-ceremony`); `deploy_static.ts` refuses development-setup verifiers on mainnets, and on testnets unless `ALLOW_INSECURE_DEV_SETUP=1`.
 
 ## Repository Structure
 
-This is an **NPM workspaces monorepo** (`privacy-accounts`) with four packages and three applications.
+This is an **NPM workspaces monorepo** (`privacy-accounts`), with a Cargo workspace (root `Cargo.toml`) for the Rust crates.
 
 ### Packages
 
@@ -44,32 +61,28 @@ This is an **NPM workspaces monorepo** (`privacy-accounts`) with four packages a
 
 Zero-knowledge proof circuits with TypeScript wrappers.
 
-**Circom circuits** (compiled with Circomkit, Groth16) — the active circuit path:
+**Circom circuits** (compiled for BLS12-381 by `scripts/build_circuit.sh`, proven with arkworks Groth16):
 
 | Circuit | File(s) | Purpose |
 |---|---|---|
-| `opening_proof` | `encrypt.circom` + `validated_sig_he_add.circom` | Elliptic-curve homomorphic encryption opening proof |
-| `hash_tie` | `HashTie.circom` | Hash binding proof |
+| `opening_proof` | `nihilium_core.circom` (`NihiliumCore(31, 8)`) | Opening proof of a seal: the processor's homomorphic share, Schnorr-signed, re-encrypted to the processor's HE key; 11 public outputs |
+| `hash_tie` | `HashTie.circom` | Ties a preimage to its Poseidon2 digest (truncated to 248 bits for the ZKEmail subject) |
 
-The core circuit is `circom-circuits/circuits/nihilium_core.circom`. The build pipeline generates Solidity verifier contracts (placed in `packages/privacy-lib/contracts/proofs/`) and TypeScript bindings. Circuit artifacts for Circom proofs are pinned to IPFS for browser usage.
+Gadgets live in `circom-circuits/lib/` (Bandersnatch, Poseidon2 sponge, Schnorr, ElGamal, bit decomposition for the 255-bit field). `build_circuit.sh` writes the Solidity verifiers to `packages/core/contracts/proofs/`. Circuit artifacts (witness wasm, `.arkkey`, `.arkvk`, prover wasm) are pinned to IPFS for browser use (`scripts/README.md`).
 
-**Noir circuits** (`noir-circuits/`) — older protocol iteration, kept for reference but no longer the primary path:
+Also exports `cryptoTools`, a typed wrapper over `@nihilium/crypto-rs`: keys, Schnorr, ElGamal, ECIES, Poseidon2 hashing (`hashTools`), DLEQ, DTE and the registry proof of possession.
 
-`encrypt_proof`, `generic_tree_proof`, `top_level_merkle_proof`, `sub_tree_merkle_proof`, `validated_sig_he_add`, `generic_adjacent_tree_proof`, `data_stream_roots_proof`, `mimc_test`
+#### `packages/crypto-rs` — `@nihilium/crypto-rs`
 
-Also exports `cryptoTools` (Baby Jubjub utilities, key formatting, random number generation) and a `precompute` helper for lookup-table based discrete-log solving. The combinational threshold encryption (DTE) lives in `src/utils/dte.ts`.
+All off-chain cryptography in Rust, compiled to wasm (`pkg-web` with the wasm inlined so it initialises synchronously, and `pkg-node`): Poseidon2 and the sponge, Bandersnatch encoding and subgroup checks, key derivation (HKDF), Schnorr, exponential ElGamal with a baby-step giant-step discrete-log solver, ECIES, DLEQ, DTE, the registry proof of possession, and the witness inputs and reference outputs of both circuits. The `nihilium-cli` binary generates the golden vectors in `params/vectors/` and the registry proofs used by the Forge tests. `codegen/` is `nihilium-codegen`.
 
-#### `packages/dlog-solver-rs` — `@nihilium/dlog-solver-rs`
+#### `packages/groth16-ark` — `@nihilium/groth16-ark`
 
-High-performance discrete logarithm solver for the Baby Jubjub curve, implemented in **Rust** and exposed to Node.js via **NAPI-RS**.
+The arkworks Groth16 toolchain on BLS12-381: circom `.r1cs` parser, `ark-setup` (deterministic development setup), `vk2sol` (Solidity verifier from our own template), `r1cs-check` (constraint satisfaction), the EIP-2537 512-byte proof codec, and the wasm prover (single-threaded, and multi-threaded on cross-origin isolated pages).
 
-- Uses precomputed lookup tables (e.g. `x19xlookupTable.json`) for baby-step giant-step solving
-- Curve parameters: a=168700, d=168696 (twisted Edwards, BN254 base field)
-- Required by the privacy-lib for decrypting homomorphically encrypted values
+#### `packages/core` — `@nihilium/core`
 
-#### `packages/privacy-lib` — `@nihilium/core`
-
-Core protocol library covering data streams, processors, and client interactions. Built with Hardhat (Solidity 0.8.27, Cancun EVM) and TypeScript.
+Core protocol library covering data streams, processors, and client interactions. Built with Hardhat (Solidity 0.8.27; tests on a Prague EVM for the EIP-2537 precompiles) and TypeScript.
 
 **Smart Contracts** (in `contracts/`):
 
@@ -79,7 +92,7 @@ Core protocol library covering data streams, processors, and client interactions
 | `ChainedProofV2` | Generic chained proof verification engine |
 | `NihiliumRecoveryRegister` | Recovery key registration |
 | `Interfaces` (`IVerifier`, `IDataStream`) | Shared interfaces for verifiers and data streams |
-| `proofs/*` (20 contracts) | Individual proof verifiers: `opening_proof`, `encrypt_proof`, `hash_tie`, `MerkleTreeProof`, `TopLevelMerkleProof`, `KeccakTreeEntry`, `KeccakPreImage`, `SmallerThan`, `GreaterOrEqualThen`, `Between`, `TimeDelayProof`, `ManualChoice`, `VerifyECDSA`, `VerifyEDDSA`, `AdditionProof`, `ValueInjection`, `Poseidon2`, `TestVerifyAlwaysTrue`, `IVerifier` |
+| `proofs/*` | Individual proof verifiers: `opening_proof`, `hash_tie`, `MerkleTreeProof`, `TopLevelMerkleProof`, `KeccakTreeEntry`, `KeccakPreImage`, `SmallerThan`, `GreaterOrEqualThen`, `Between`, `TimeDelayProof`, `ManualChoice`, `VerifyECDSA`, `VerifyEDDSA`, `AdditionProof`, `ValueInjection`, `Poseidon2`, `TestVerifyAlwaysTrue`, `IVerifier` |
 
 **Source modules** (in `src/lib/`):
 
@@ -94,15 +107,19 @@ Core protocol library covering data streams, processors, and client interactions
   - **Collections** — `UnsealConditionCollection` and `UnsealConditionTemplate` for composing modules into chained proof instructions
   - **Templates** — Pre-built templates (e.g. `reveal_only_template`)
 
-**Network support**: Anvil (31337), Ganache (1337), Avalanche Fuji testnet (43113), and custom chains. Deployed contract addresses are tracked in `scripts/deployed-contracts-*.json`.
+**Network support**: Anvil (31337), Ganache (1337), Sepolia (11155111), Arbitrum Sepolia (421614), Arbitrum One (42161); every target chain needs the EIP-2537 BLS12-381 precompiles, and custom chains. Deployed contract addresses are tracked in `scripts/deployed-contracts-*.json`.
 
-Supports both browser and Node.js environments. The main integration test is `packages/privacy-lib/test/full.test.ts`.
+Supports both browser and Node.js environments. The main integration test is `packages/core/test/full.test.ts`.
+
+#### `packages/registry` — `@nihilium/registry`
+
+On-chain registries for processors, datastreams and condition verifiers (Foundry), with a TypeScript client. Keys are registered with a Bandersnatch proof of possession bound to the chain, the registry, the sender and the key type; no secret goes on-chain. See `packages/registry/test/README.md`.
 
 #### `packages/client-sdk` — `@nihilium/client-sdk`
 
 Browser-focused SDK wrapping `@nihilium/core`:
 
-- Re-exports the full privacy-lib API
+- Re-exports the client surface of `@nihilium/core`
 - Adds endpoint selection (`getDatastreams`, `getProcessors`, `getProcessorEndpoint`)
 - Provides high-level helpers: `getDefaultSealingProcess`, `getDefaultUnsealingProcess`, `preload_circuits`
 - Built with Vite for browser bundling
@@ -182,10 +199,10 @@ Implemented by `createRpcProvider` / `FailoverJsonRpcProvider` in `packages/core
 ### Prerequisites
 
 - **Node.js** 18+
-- **Rust** (stable) — only to build the `dlog-solver-rs` native addon (needed by the processor at runtime, not by `build-lib`)
-- **wasm-pack** + **nightly Rust** (`rust-src`, `wasm32-unknown-unknown`) — only to rebuild `groth16-ark` after changing its Rust source
-- **Circomkit** / **snarkjs** — for compiling Circom circuits (optional, pre-compiled artifacts included)
-- **Nargo** / **Barretenberg (`bb`)** — only needed to recompile the legacy Noir circuits
+- **Rust** (stable) — for the Rust crates, the circuit toolchain (`ark-setup`, `vk2sol`, `r1cs-check`) and the registry Forge tests (`nihilium-cli`)
+- **wasm-pack** + **nightly Rust** (`rust-src`, `wasm32-unknown-unknown`) — only to rebuild the `crypto-rs` / `groth16-ark` wasm after changing their Rust source
+- **circom** 2.x — only to recompile circuits (built artifacts are pinned to IPFS)
+- **Foundry** (`forge`, `anvil`) — for the registry contracts and tests
 - **Docker** (optional) — for containerised deployment
 
 ### Installation
@@ -196,27 +213,33 @@ npm install
 
 # Build all libraries (zkp-circuits → core → client-sdk); stops at the first failing package
 npm run build-lib
-
-# Only for running the processor: build the Rust dlog-solver addon (requires Rust toolchain)
-cd packages/dlog-solver-rs && npm run build && cd ../..
 ```
 
 `build-lib` needs no Rust toolchain. The Rust-generated JavaScript it depends on is committed:
 
 - `packages/groth16-ark/pkg-web`, `pkg-web-mt` and `pkg-node` are the arkworks prover glue and wasm, exactly what npm publishes. The browser SDK bundles the glue but loads the prover wasm from IPFS, so the two must come from the same build. After changing the Rust source, run `npm run build -w @nihilium/groth16-ark` (wasm-pack, nightly for the multi-threaded build), re-pin with `packages/zkp-circuits/scripts/upload_to_pinata.js`, and commit the regenerated `pkg-*` directories. `publish-lib` refuses to publish if the built wasm differs from the pinned copies.
-- `packages/dlog-solver-rs/index.js` and `index.d.ts` are the napi-generated loader and types. The `.node` binary itself is not committed.
+- `packages/crypto-rs/pkg-web` and `pkg-node` are the crypto wasm and its glue. After changing the Rust source, run `npm run build -w @nihilium/crypto-rs` and commit them. `npm run check:generated` checks that the generated constants and golden vectors match `params/`.
 
 ### Running Tests
 
 ```bash
-# Run the main integration test (requires a local Hardhat/Anvil node)
-cd packages/privacy-lib
-npm run start-anvil          # in a separate terminal
-npm run deploy-static-anvil  # deploy contracts
-npm run test-circuits        # run full.test.ts
+# Rust: crypto, Groth16 toolchain, codegen; then the generated files against params/
+cargo test --workspace --release
+npm run check:generated
 
-# Run unit tests across all workspaces
-npm run test
+# Circuits and TypeScript crypto (equivalence with the Rust reference, negative cases)
+cd packages/zkp-circuits && npx ts-mocha -p test/tsconfig.json --timeout 600000 'test/circuits/*.test.ts' test/*.test.ts
+
+# Core end to end (seal → opening proof → on-chain verify → chained proof → unseal), on Hardhat (Prague)
+cd packages/core && npm test
+
+# Registry contracts and clients (needs `cargo build --release -p nihilium-crypto --bin nihilium-cli`)
+cd packages/registry && npm test
+
+# SDK, build, guards
+cd packages/client-sdk && npm test
+npm run build-lib
+npm run check:legacy-crypto && npm run license-check
 ```
 
 ### Running Services
@@ -235,8 +258,8 @@ npm run dev -- \
 ```bash
 cd apps/processor
 npm run dev -- \
-  --private-key-signing="YOUR_SIGNING_KEY" \
-  --private-key-private-he="YOUR_HE_PRIVATE_KEY" \
+  --private-key-signing="YOUR_SIGNING_KEY_SECRET" \
+  --private-key-private-he="YOUR_HE_KEY_SECRET" \
   --rpc-url="https://primary.example/rpc,https://backup1.example/rpc" \
   --chain-id=31337
 ```
@@ -264,19 +287,20 @@ npm start
 1. **Clients** use the SDK to create unseal condition templates, encrypt data via homomorphic encryption, and initiate seal/unseal flows
 2. **Datastream servers** manage encrypted data in on-chain Merkle trees and serve membership proofs over HTTP
 3. **Processors** hold HE private keys, perform homomorphic operations, verify chained proofs, and execute seal/unseal logic
-4. **ZKP circuits** (Circom/Groth16) prove encryption correctness, tree membership, and various unseal conditions without revealing plaintext
+4. **ZKP circuits** (Circom, Groth16 on BLS12-381) prove encryption correctness, tree membership, and various unseal conditions without revealing plaintext
 5. **Smart contracts** verify proofs on-chain via `ChainedProofV2` and individual proof verifier contracts
 
 ## Key Technologies
 
-- **Circom** (Groth16/snarkjs) — active ZKP circuit language for opening proofs and hash ties
-- **Noir** (Barretenberg backend) — older circuit iteration, kept for reference
-- **Baby Jubjub** — elliptic curve for homomorphic encryption (twisted Edwards, BN254 base field)
+- **Circom** — circuit language for opening proofs and hash ties
+- **arkworks** — Groth16 on BLS12-381 (setup, proving, verification, verifier generation) and the Bandersnatch / Poseidon2 cryptography, compiled to wasm
+- **Bandersnatch** — elliptic curve for homomorphic encryption, signatures and ECIES (twisted Edwards over the BLS12-381 scalar field)
 - **Hardhat** — Solidity compilation, testing, and deployment
 - **ethers.js v6** — blockchain interaction
 - **Express** — HTTP servers for datastream and processor
-- **NAPI-RS** — Rust ↔ Node.js bridge for performance-critical crypto
-- **Vite** — browser builds for zkp-circuits, privacy-lib, and client-sdk
+- **wasm-bindgen / wasm-pack** — Rust ↔ JavaScript bridge for all cryptography
+- **Foundry** — registry contracts and tests
+- **Vite** — browser builds for zkp-circuits, core, and client-sdk
 
 ## License
 

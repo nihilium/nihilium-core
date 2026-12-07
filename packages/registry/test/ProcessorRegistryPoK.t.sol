@@ -1,179 +1,205 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.0;
+pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, console} from "forge-std/Test.sol";
 import {ProcessorRegistry} from "../contracts/src/ProcessorRegistry.sol";
-import {BabyJubJubHarness} from "./BabyJubJubHarness.sol";
+import {DatastreamRegistry} from "../contracts/src/DatastreamRegistry.sol";
+import {Bandersnatch} from "../contracts/src/lib/Bandersnatch.sol";
 
-/// @notice End-to-end PoK tests: TypeScript (@nihilium/zkp-circuits + babyjubjub.ts)
-///         builds proofs; ProcessorRegistry verifies them on-chain.
-/// @dev Requires `forge test --ffi` (calls test/helpers/generateAddKeyArgs.ts).
+/// @notice Registry proofs of possession end to end: the Rust reference (crypto-rs `pok`, through
+///         `nihilium-cli registry-pok`) builds the proof, the registries verify it.
+/// @dev Needs `forge test --ffi` and `cargo build --release -p nihilium-crypto --bin nihilium-cli`.
+contract MockDataStream {
+    function isKnownDualRoot(bytes32) external pure returns (bool) {
+        return false;
+    }
+}
+
 contract ProcessorRegistryPoKTest is Test {
     ProcessorRegistry internal registry;
-    BabyJubJubHarness internal harness;
+    DatastreamRegistry internal dsRegistry;
     address internal processor;
 
     uint256 internal constant CHAIN_ID = 31_337;
+    uint256 internal constant HE = 0;
+    uint256 internal constant SIGNING = 1;
+    // secret scalars (decimal, < r)
+    string internal constant SK_A = "8102010537490134909725465709045916084156293975856861089376784589763568355248";
+    string internal constant SK_B = "1234567890123456789012345678901234567890123456789012345678901234567";
 
-    // Same material as apps/registry-manager & apps/processor .env examples
-    string internal constant SIGNING_SK =
-        "0x00c02c2c80ec46a6cbc5ccce6b0ce9e293c46a568cd2ffdfb69315efd7dafa36";
-    string internal constant SIGNING_SK_NO_LEADING_ZERO =
-        "0xc02c2c80ec46a6cbc5ccce6b0ce9e293c46a568cd2ffdfb69315efd7dafa36";
-    string internal constant HE_SK = "0xFFFFF36080AB5C51FBE1557D72EFF5";
+    struct Args {
+        uint256 keyX;
+        uint256 keyY;
+        uint256 keyType;
+        uint256 rx;
+        uint256 ry;
+        uint256 s;
+        uint256 qx;
+        uint256 qy;
+    }
 
     function setUp() public {
         vm.chainId(CHAIN_ID);
         processor = makeAddr("processor");
         registry = new ProcessorRegistry(makeAddr("committee"), makeAddr("rewards"), makeAddr("slash"));
-        harness = new BabyJubJubHarness();
-
+        dsRegistry = new DatastreamRegistry(makeAddr("committee"), makeAddr("rewards"), makeAddr("slash"));
         vm.prank(processor);
         registry.register(100, "test", "proc", "http://localhost", "");
     }
 
-    // -------------------------------------------------------------------------
-    // Signing keys
-    // -------------------------------------------------------------------------
+    // ------------------------------------------------------------------------------------------- helpers
 
-    function test_signing_addKey_withLeadingZeroHex() public {
-        _addKeyViaTs(SIGNING_SK, 1, false);
+    function _cli() internal view returns (string memory) {
+        return string.concat(vm.projectRoot(), "/../../target/release/nihilium-cli");
     }
 
-    function test_signing_addKey_canonicalHexWithoutLeadingZero() public {
-        _addKeyViaTs(SIGNING_SK_NO_LEADING_ZERO, 1, false);
+    function _prove(
+        string memory sk,
+        uint256 keyType,
+        address sender,
+        address reg,
+        uint256 chainId,
+        string memory mutate
+    ) internal returns (Args memory a) {
+        string[] memory cmd = new string[](14);
+        cmd[0] = _cli();
+        cmd[1] = "registry-pok";
+        cmd[2] = "--sk";
+        cmd[3] = sk;
+        cmd[4] = "--chain-id";
+        cmd[5] = vm.toString(chainId);
+        cmd[6] = "--registry";
+        cmd[7] = vm.toString(reg);
+        cmd[8] = "--sender";
+        cmd[9] = vm.toString(sender);
+        cmd[10] = "--key-type";
+        cmd[11] = vm.toString(keyType);
+        cmd[12] = "--mutate";
+        cmd[13] = mutate;
+        bytes memory out = vm.ffi(cmd);
+        (a.keyX, a.keyY, a.keyType, a.rx, a.ry, a.s, a.qx, a.qy) =
+            abi.decode(out, (uint256, uint256, uint256, uint256, uint256, uint256, uint256, uint256));
     }
 
-    function test_signing_keyMaterial_isCanonicalInteger() public {
-        AddKeyArgs memory args = _loadArgs(SIGNING_SK, 1, false);
-        AddKeyArgs memory argsCanon = _loadArgs(SIGNING_SK_NO_LEADING_ZERO, 1, false);
-
-        assertEq(args.keyMaterial, argsCanon.keyMaterial, "keyMaterial must ignore leading zero nybbles");
-        assertEq(args.keyX, argsCanon.keyX, "EdDSA pk must match for same integer secret");
-        assertEq(args.keyY, argsCanon.keyY);
+    function _prove(string memory sk, uint256 keyType) internal returns (Args memory) {
+        return _prove(sk, keyType, processor, address(registry), CHAIN_ID, "none");
     }
 
-    function test_signing_challenge_matchesHarness() public {
-        AddKeyArgs memory args = _loadArgs(SIGNING_SK, 1, false);
-
-        uint256 onChain = harness.signingChallenge(
-            processor, args.keyX, args.keyY, 1, args.keyMaterial, address(registry), CHAIN_ID
-        );
-
-        assertTrue(
-            harness.verifySchnorr(args.keyX, args.keyY, args.proofRx, args.proofRy, args.proofS, onChain),
-            "TS proof must verify with harness challenge"
-        );
-    }
-
-    function test_signing_legacyChallenge_revertsOnAddKey() public {
-        vm.expectRevert("ProcessorRegistry: invalid key PoK");
-        _addKeyViaTs(SIGNING_SK, 1, true);
-    }
-
-    function test_signing_wrongKeyMaterial_revertsOnAddKey() public {
-        AddKeyArgs memory args = _loadArgs(SIGNING_SK, 1, false);
-
-        vm.expectRevert("ProcessorRegistry: invalid key PoK");
+    function _add(Args memory a) internal {
         vm.prank(processor);
-        registry.addKey(
-            args.keyX,
-            args.keyY,
-            ProcessorRegistry.KeyType.Signing,
-            args.proofRx,
-            args.proofRy,
-            args.proofS,
-            args.keyMaterial + 1
-        );
+        registry.addKey(a.keyX, a.keyY, ProcessorRegistry.KeyType(a.keyType), a.rx, a.ry, a.s, a.qx, a.qy);
     }
 
-    // -------------------------------------------------------------------------
-    // HE keys (Schnorr scalar = formatPrivKeyForBabyJub, pk = genPubKey)
-    // -------------------------------------------------------------------------
-
-    function test_he_addKey_succeeds() public {
-        _addKeyViaTs(HE_SK, 0, false);
+    function _expectRejected(Args memory a) internal {
+        vm.expectRevert("ProcessorRegistry: invalid key PoK");
+        _add(a);
     }
 
-    // -------------------------------------------------------------------------
-    // FFI helpers
-    // -------------------------------------------------------------------------
+    // ------------------------------------------------------------------------------------------- happy paths
 
-    struct AddKeyArgs {
-        uint256 keyX;
-        uint256 keyY;
-        uint256 keyType;
-        uint256 proofRx;
-        uint256 proofRy;
-        uint256 proofS;
-        uint256 keyMaterial;
+    function test_he_and_signing_keys_register() public {
+        Args memory he = _prove(SK_A, HE);
+        Args memory sig = _prove(SK_B, SIGNING);
+        uint256 g = gasleft();
+        _add(he);
+        console.log("addKey gas (HE):", g - gasleft());
+        _add(sig);
+        bytes32 heId = keccak256(abi.encodePacked(he.keyX, he.keyY));
+        assertTrue(registry.isKeyActive(heId));
+        assertEq(uint256(registry.getKeyInfo(heId).keyType), HE);
+        assertEq(registry.getKeyInfo(heId).owner, processor);
+        assertEq(registry.getProcessorKeys(processor).length, 2);
     }
 
-    function _loadArgs(string memory hexKey, uint256 keyType, bool legacy)
-        internal
-        returns (AddKeyArgs memory args)
-    {
-        string memory outPath = _ffiOutPath(hexKey, keyType, legacy);
-        _ffiGenerate(hexKey, keyType, legacy, outPath);
-        bytes memory raw = vm.readFileBinary(outPath);
-        (args.keyX, args.keyY, args.keyType, args.proofRx, args.proofRy, args.proofS, args.keyMaterial) =
-            abi.decode(raw, (uint256, uint256, uint256, uint256, uint256, uint256, uint256));
+    function test_same_key_cannot_register_twice() public {
+        _add(_prove(SK_A, HE));
+        Args memory again = _prove(SK_A, SIGNING); // fresh proof, same key
+        vm.expectRevert("ProcessorRegistry: key already registered");
+        _add(again);
     }
 
-    function _addKeyViaTs(string memory hexKey, uint256 keyType, bool legacy) internal {
-        AddKeyArgs memory args = _loadArgs(hexKey, keyType, legacy);
+    // ------------------------------------------------------------------------------------------- replay
 
-        vm.prank(processor);
-        if (keyType == 0) {
-            registry.addKey(
-                args.keyX,
-                args.keyY,
-                ProcessorRegistry.KeyType.HE,
-                args.proofRx,
-                args.proofRy,
-                args.proofS,
-                0
-            );
-        } else {
-            registry.addKey(
-                args.keyX,
-                args.keyY,
-                ProcessorRegistry.KeyType.Signing,
-                args.proofRx,
-                args.proofRy,
-                args.proofS,
-                args.keyMaterial
-            );
-        }
+    function test_proof_for_another_sender_is_rejected() public {
+        _expectRejected(_prove(SK_A, HE, makeAddr("someoneElse"), address(registry), CHAIN_ID, "none"));
     }
 
-    /// @dev Unique path per (hexKey, keyType, legacy) so parallel `forge test` runs do not clobber FFI output.
-    function _ffiOutPath(string memory hexKey, uint256 keyType, bool legacy)
-        internal
-        view
-        returns (string memory)
-    {
-        bytes32 tag = keccak256(abi.encodePacked(hexKey, keyType, legacy));
-        return string.concat(vm.projectRoot(), "/cache_forge/addkey_", vm.toString(uint256(tag)), ".bin");
+    function test_proof_for_another_registry_is_rejected() public {
+        _expectRejected(_prove(SK_A, HE, processor, makeAddr("otherRegistry"), CHAIN_ID, "none"));
     }
 
-    function _ffiGenerate(string memory hexKey, uint256 keyType, bool legacy, string memory outPath) internal {
-        uint256 argc = legacy ? 12 : 11;
-        string[] memory inputs = new string[](argc);
-        inputs[0] = "npx";
-        inputs[1] = "ts-node";
-        inputs[2] = "--project";
-        inputs[3] = string.concat(vm.projectRoot(), "/test/tsconfig.json");
-        inputs[4] = string.concat(vm.projectRoot(), "/test/helpers/generateAddKeyArgs.ts");
-        inputs[5] = hexKey;
-        inputs[6] = vm.toString(keyType);
-        inputs[7] = vm.toString(processor);
-        inputs[8] = vm.toString(address(registry));
-        inputs[9] = vm.toString(CHAIN_ID);
-        inputs[10] = outPath;
-        if (legacy) {
-            inputs[11] = "legacy";
-        }
-        vm.ffi(inputs);
+    function test_proof_for_another_chain_is_rejected() public {
+        _expectRejected(_prove(SK_A, HE, processor, address(registry), 1, "none"));
+    }
+
+    function test_proof_for_another_key_type_is_rejected() public {
+        Args memory a = _prove(SK_A, HE);
+        a.keyType = SIGNING;
+        _expectRejected(a);
+    }
+
+    // ------------------------------------------------------------------------------------------- forgeries
+
+    function test_changed_R_is_rejected() public {
+        _expectRejected(_prove(SK_A, HE, processor, address(registry), CHAIN_ID, "r"));
+    }
+
+    function test_changed_s_is_rejected() public {
+        _expectRejected(_prove(SK_A, HE, processor, address(registry), CHAIN_ID, "s"));
+    }
+
+    function test_s_plus_r_is_rejected() public {
+        Args memory a = _prove(SK_A, HE);
+        a.s += Bandersnatch.R; // same s mod r, non-canonical
+        _expectRejected(a);
+    }
+
+    function test_wrong_quarter_is_rejected() public {
+        _expectRejected(_prove(SK_A, HE, processor, address(registry), CHAIN_ID, "q"));
+    }
+
+    function test_key_outside_subgroup_is_rejected() public {
+        // key + T (T = (0, -1)) is on the curve but has no Q with 4Q = key + T
+        _expectRejected(_prove(SK_A, HE, processor, address(registry), CHAIN_ID, "pt"));
+    }
+
+    function test_identity_key_is_rejected() public {
+        _expectRejected(_prove(SK_A, HE, processor, address(registry), CHAIN_ID, "identity"));
+    }
+
+    function test_non_canonical_coordinates_are_rejected() public {
+        Args memory a = _prove(SK_A, HE);
+        a.keyX += Bandersnatch.P;
+        _expectRejected(a);
+        Args memory b = _prove(SK_A, HE);
+        b.qy += Bandersnatch.P;
+        _expectRejected(b);
+    }
+
+    function test_unregistered_processor_cannot_add_keys() public {
+        Args memory a = _prove(SK_A, HE, makeAddr("stranger"), address(registry), CHAIN_ID, "none");
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert("ProcessorRegistry: not active");
+        registry.addKey(a.keyX, a.keyY, ProcessorRegistry.KeyType.HE, a.rx, a.ry, a.s, a.qx, a.qy);
+    }
+
+    // ------------------------------------------------------------------------------------------- datastream registry
+
+    function test_datastream_signing_key_registers_and_is_bound_to_its_registry() public {
+        address operator = makeAddr("operator");
+        MockDataStream stream = new MockDataStream();
+        vm.prank(operator);
+        dsRegistry.register(address(stream), 100, "ds", "datastream", "http://localhost", "");
+
+        Args memory a = _prove(SK_A, SIGNING, operator, address(dsRegistry), CHAIN_ID, "none");
+        vm.prank(operator);
+        dsRegistry.addKey(a.keyX, a.keyY, a.rx, a.ry, a.s, a.qx, a.qy);
+        assertTrue(dsRegistry.isKeyActive(keccak256(abi.encodePacked(a.keyX, a.keyY))));
+
+        // a proof made for the processor registry does not register in the datastream registry
+        Args memory b = _prove(SK_B, SIGNING, operator, address(registry), CHAIN_ID, "none");
+        vm.prank(operator);
+        vm.expectRevert("DatastreamRegistry: invalid key PoK");
+        dsRegistry.addKey(b.keyX, b.keyY, b.rx, b.ry, b.s, b.qx, b.qy);
     }
 }

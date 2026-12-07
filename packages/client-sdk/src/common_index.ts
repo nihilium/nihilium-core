@@ -122,8 +122,7 @@ export type { ProverBackendName };
  * Select the Groth16 prover for all circuits. arkworks is the only one and the default: it runs
  * multi-threaded on cross-origin isolated pages (COOP/COEP) and single-threaded otherwise.
  *
- * Kept for source compatibility — the snarkjs backend this used to switch to has been removed, so
- * anything other than 'arkworks' throws rather than being silently ignored.
+ * Anything other than 'arkworks' throws rather than being silently ignored.
  */
 export function setProverBackend(name: ProverBackendName): void {
     setDefaultProverBackend(name);

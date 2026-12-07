@@ -19,20 +19,8 @@ import {
   Contract,
   ContractTransactionResponse,
 } from "ethers";
-import {
-  buildProcessorKeyChallenge,
-  generateSchnorrProof,
-  keyId as computeKeyId,
-  isOnCurve,
-  isIdentity,
-} from "./babyjubjub";
-import {
-  deriveHEPublicKey,
-  deriveHEKeyScalar,
-  deriveSigningPublicKey,
-  deriveSigningKeyScalar,
-  normalizeSigningKeyMaterial,
-} from "@nihilium/zkp-circuits";
+import { keyId as computeKeyId, isValidKey, proveKeyPossession, REGISTRY_KEY_TYPE } from "./keys";
+import { deriveKeypair } from "@nihilium/zkp-circuits";
 import { StakeManager } from "./StakeManager";
 import { processorRegistryAbi } from "./abis";
 import type {
@@ -42,6 +30,7 @@ import type {
   KeyType,
   ProcessorOnChainInfo,
 } from "./types";
+import { waitForState } from "./wait";
 
 export class ProcessorClient {
   private readonly config: ProcessorConfig;
@@ -112,6 +101,7 @@ export class ProcessorClient {
       metadata.tor
     ) as ContractTransactionResponse;
     await tx.wait();
+    await waitForState(async () => await this.contract.isActive(this._address) as boolean, "ProcessorClient.register");
     this._registered = true;
   }
 
@@ -120,31 +110,22 @@ export class ProcessorClient {
   // -------------------------------------------------------------------------
 
   /**
-   * Add a single Baby Jubjub key to the registry.
-   * Idempotent — skips silently if the derived public key already has a
-   * registered owner on-chain.
+   * Add a single Bandersnatch key to the registry, with a proof of possession of its secret scalar.
+   * Idempotent — skips silently if the derived public key already has a registered owner on-chain.
    *
-   * Key derivation is type-specific:
-   *   "HE"      → blake2b + prune + shr3 (matches genPubKey / ElGamal)
-   *   "Signing" → EdDSA (@zk-kit/eddsa-poseidon); challenge binds keyMaterial as uint256(hex)
+   * The key pair is derived from the key secret exactly as the processor derives it
+   * (`deriveKeypair(secret, "he" | "signing")`, HKDF per purpose), so the registered key is the one the
+   * processor uses. Only the public key and the proof go on-chain.
    *
-   * @param hexPrivateKey  0x-prefixed 32-byte BJJ private key hex string
-   * @param keyType        "HE" or "Signing"
+   * @param keySecret  0x-prefixed hex key secret (at least 16 bytes)
+   * @param keyType    "HE" or "Signing"
    */
-  async addKey(hexPrivateKey: string, keyType: KeyType): Promise<void> {
+  async addKey(keySecret: string, keyType: KeyType): Promise<void> {
     this._requireRegistered();
 
-    // Derive public key and scalar using the correct path for each key type.
-    const [keyX, keyY]: [bigint, bigint] =
-      keyType === "HE"
-        ? deriveHEPublicKey(hexPrivateKey)
-        : await deriveSigningPublicKey(hexPrivateKey);
-
-    if (!isOnCurve(keyX, keyY)) {
-      throw new Error(`ProcessorClient: derived public key is not on curve (${keyType})`);
-    }
-    if (isIdentity(keyX, keyY)) {
-      throw new Error(`ProcessorClient: derived public key is identity point (${keyType})`);
+    const { privKey, pubKey: [keyX, keyY] } = deriveKeypair(keySecret, keyType === "HE" ? "he" : "signing");
+    if (!isValidKey(keyX, keyY)) {
+      throw new Error(`ProcessorClient: derived public key is not a valid subgroup point (${keyType})`);
     }
 
     // Idempotency check: if owner != ZeroAddress the key is already registered.
@@ -152,24 +133,15 @@ export class ProcessorClient {
     const existing = await this.contract.keys(id) as [bigint, bigint, bigint, string, bigint];
     if (existing[3] !== ZeroAddress) return; // already registered
 
-    const keyTypeUint = keyType === "HE" ? 0 : 1;
-    const keyMaterial =
-      keyType === "Signing" ? normalizeSigningKeyMaterial(hexPrivateKey) : 0n;
-    const challenge = buildProcessorKeyChallenge(
-      this._address, keyX, keyY, keyTypeUint as 0 | 1,
-      this.config.contractAddress, this._chainId,
-      keyMaterial
-    );
-
-    const scalar =
-      keyType === "HE"
-        ? deriveHEKeyScalar(hexPrivateKey)
-        : await deriveSigningKeyScalar(hexPrivateKey);
-
-    const { Rx, Ry, s } = generateSchnorrProof(scalar, challenge);
+    const p = proveKeyPossession(privKey, {
+      chainId:  this._chainId,
+      registry: this.config.contractAddress,
+      sender:   this._address,
+      keyType:  REGISTRY_KEY_TYPE[keyType],
+    });
 
     const tx: ContractTransactionResponse = await this.contract.addKey(
-      keyX, keyY, keyTypeUint, Rx, Ry, s, keyMaterial
+      keyX, keyY, p.keyType, p.R[0], p.R[1], p.s, p.quarter[0], p.quarter[1]
     ) as ContractTransactionResponse;
     await tx.wait();
   }
@@ -280,17 +252,14 @@ export class ProcessorClient {
    * Derive the public key coordinates for a given private key without touching
    * the network — useful for pre-computing key IDs or sanity checks.
    *
-   * @param hexPrivateKey  0x-prefixed 32-byte BJJ private key hex string
-   * @param keyType        "HE" or "Signing" — determines the derivation path
+   * @param keySecret  0x-prefixed hex key secret
+   * @param keyType    "HE" or "Signing" — selects the derivation purpose
    */
   async derivePublicKey(
-    hexPrivateKey: string,
+    keySecret: string,
     keyType: KeyType
   ): Promise<{ x: bigint; y: bigint; keyId: string }> {
-    const [x, y]: [bigint, bigint] =
-      keyType === "HE"
-        ? deriveHEPublicKey(hexPrivateKey)
-        : await deriveSigningPublicKey(hexPrivateKey);
+    const [x, y] = deriveKeypair(keySecret, keyType === "HE" ? "he" : "signing").pubKey;
     return { x, y, keyId: computeKeyId(x, y) };
   }
 

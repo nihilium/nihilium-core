@@ -11,8 +11,7 @@ import { MerkleTree, PartialMerkleTree, ProofPath } from 'fixed-merkle-tree'
 import { EmpheralMerkleTreeWrapper } from "../src/lib/contract_wrappers/EmpheralMerkleTreeWrapper";
 
 import { uint8ArrayToHex } from "nihilium-circuits/utils/tools";
-import { createKeccakMerkelTree, createMimcMerkelTree, keccakTreeHasher, toPaddedHex, ZERO_KECCAK } from "../src/lib/utils";
-var mimc7contract = require("../contracts/mimc7.json");
+import { createKeccakMerkelTree, keccakTreeHasher, toPaddedHex, ZERO_KECCAK } from "../src/lib/utils";
 const levels = 20;
 
 

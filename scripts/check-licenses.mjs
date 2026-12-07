@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -196,14 +197,59 @@ function checkMarkersAreLive() {
   return dead;
 }
 
+/**
+ * Rust crates compiled into the shipped wasm: nihilium-crypto (inlined into the client-sdk bundle through
+ * @nihilium/crypto-rs) and groth16-ark (the prover wasm). Walks their normal (non-dev, non-build) dependency
+ * graph for wasm32 from `cargo metadata` and reports any copyleft licence. Skipped, with a notice, when cargo is
+ * not installed: the npm checks above still run.
+ */
+const SHIPPED_CRATES = ['nihilium-crypto', 'groth16-ark'];
+
+function checkRustCrates() {
+  let meta;
+  try {
+    meta = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', 'wasm32-unknown-unknown'], {
+      cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+    }));
+  } catch {
+    return { skipped: true, findings: [], crates: 0 };
+  }
+  const byId = new Map(meta.packages.map((p) => [p.id, p]));
+  const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
+  const roots = meta.packages.filter((p) => SHIPPED_CRATES.includes(p.name) && meta.workspace_members.includes(p.id));
+  const seen = new Map();
+  const queue = roots.map((r) => [r.id, [r.name]]);
+  while (queue.length) {
+    const [id, via] = queue.shift();
+    if (seen.has(id)) continue;
+    seen.set(id, via);
+    for (const d of nodes.get(id)?.deps ?? []) {
+      if (!d.dep_kinds.some((k) => k.kind === null)) continue; // normal dependencies only
+      queue.push([d.pkg, [...via, byId.get(d.pkg).name]]);
+    }
+  }
+  const findings = [];
+  for (const [id, via] of seen) {
+    const p = byId.get(id);
+    const license = p.license ?? (p.license_file ? `file: ${p.license_file}` : 'UNKNOWN');
+    if (COPyleft.test(license) && !/\bOR\b.*\b(MIT|Apache|BSD)|(MIT|Apache|BSD)[^ ]*\s+OR\b/i.test(license)) {
+      findings.push({ crate: `${p.name}@${p.version}`, license, via });
+    } else if (license === 'UNKNOWN') {
+      findings.push({ crate: `${p.name}@${p.version}`, license, via });
+    }
+  }
+  return { skipped: false, findings, crates: seen.size };
+}
+
 function main() {
   const json = process.argv.includes('--json');
   const graph = checkGraph();
   const bundles = checkBundles();
   const deadMarkers = checkMarkersAreLive();
+  const rust = checkRustCrates();
 
   if (json) {
-    console.log(JSON.stringify({ graph, bundles, deadMarkers }, null, 2));
+    console.log(JSON.stringify({ graph, bundles, deadMarkers, rust }, null, 2));
   } else {
     console.log('License gate — copyleft check on distributed code\n');
 
@@ -240,11 +286,23 @@ function main() {
       console.log('        The gate would miss this library; pick markers that are internal to it and re-verify.');
     }
 
-    const total = graph.length + bundles.length + deadMarkers.length;
+    console.log(`\n4. Rust crates in the shipped wasm (${SHIPPED_CRATES.join(', ')})`);
+    if (rust.skipped) {
+      console.log('   SKIPPED — cargo not available.');
+    } else if (!rust.findings.length) {
+      console.log(`   OK — ${rust.crates} crates, none copyleft or unlicensed.`);
+    } else {
+      for (const f of rust.findings) {
+        console.log(`   ${f.license === 'UNKNOWN' ? 'UNKNOWN' : 'GPL'}  ${f.crate}  (${f.license})`);
+        console.log(`        reached via ${f.via.join(' -> ')}`);
+      }
+    }
+
+    const total = graph.length + bundles.length + deadMarkers.length + rust.findings.length;
     console.log(`\n${total === 0 ? 'PASS' : `FAIL — ${total} finding(s)`}`);
   }
 
-  process.exit(graph.length + bundles.length + deadMarkers.length > 0 ? 1 : 0);
+  process.exit(graph.length + bundles.length + deadMarkers.length + rust.findings.length > 0 ? 1 : 0);
 }
 
 main();

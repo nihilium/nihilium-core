@@ -1,0 +1,2 @@
+latest=26573474 phase2 beacon block committed=26573484 at 2026-12-06T20:13:11Z; beacon value per circuit = blockhash || hex(circuit name)
+block=26573484 hash=0x049d35df94fb44770d0a731a00db86565990ab194e2469fd2911cf12ddca9ad1 (publicnode, drpc, 1rpc agree)

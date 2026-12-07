@@ -189,6 +189,14 @@ declare module "hardhat/types/runtime" {
       name: "ZKPassportProof",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.ZKPassportProof__factory>;
+    getContractFactory(
+      name: "Groth16SmokeVerifier",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.Groth16SmokeVerifier__factory>;
+    getContractFactory(
+      name: "Poseidon2Harness",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.Poseidon2Harness__factory>;
 
     getContractAt(
       name: "Ownable",
@@ -410,6 +418,16 @@ declare module "hardhat/types/runtime" {
       address: string | ethers.Addressable,
       signer?: ethers.Signer
     ): Promise<Contracts.ZKPassportProof>;
+    getContractAt(
+      name: "Groth16SmokeVerifier",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.Groth16SmokeVerifier>;
+    getContractAt(
+      name: "Poseidon2Harness",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.Poseidon2Harness>;
 
     deployContract(
       name: "Ownable",
@@ -587,6 +605,14 @@ declare module "hardhat/types/runtime" {
       name: "ZKPassportProof",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.ZKPassportProof>;
+    deployContract(
+      name: "Groth16SmokeVerifier",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.Groth16SmokeVerifier>;
+    deployContract(
+      name: "Poseidon2Harness",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.Poseidon2Harness>;
 
     deployContract(
       name: "Ownable",
@@ -808,6 +834,16 @@ declare module "hardhat/types/runtime" {
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.ZKPassportProof>;
+    deployContract(
+      name: "Groth16SmokeVerifier",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.Groth16SmokeVerifier>;
+    deployContract(
+      name: "Poseidon2Harness",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.Poseidon2Harness>;
 
     // default types
     getContractFactory(

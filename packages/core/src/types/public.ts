@@ -23,6 +23,12 @@ export type {
   DualLatestGlobalLeafProofResult,
 } from '../lib/data_stream/types';
 
-// Crypto primitive types (Keypair, PubKey, SnarkBigInt, …). type-only: the module's
-// runtime values (babyJub, SNARK_FIELD_SIZE) already live on `cryptoTools`.
-export type * from './index';
+// Crypto primitive types (Bandersnatch points, keys, ciphertexts). Type-only: the runtime values
+// (FIELD_MODULUS, GENERATOR, …) live on `cryptoTools`.
+import type { cryptoTools } from '@nihilium/zkp-circuits';
+export type Point = cryptoTools.Point;
+export type PrivKey = cryptoTools.PrivKey;
+export type PubKey = cryptoTools.PubKey;
+export type Keypair = cryptoTools.Keypair;
+export type Ciphertext = cryptoTools.Ciphertext;
+export type SchnorrSignature = cryptoTools.SchnorrSignature;

@@ -67,7 +67,7 @@ export enum ClientProcessorSealingPhase {
 }
 export interface IClientSingleShareSealingProcess {
     initialize(secret: bigint, metadata_root: bigint, template_inputs: {[key:string]:any}): Promise<void>
-    request_commitment(call_processor: boolean): Promise<SingleSealRequest>
+    request_commitment(): Promise<SingleSealRequest>
     process_seal_response(processor_response: SingleSealRequestResponse): Promise<SingleSealStoragePackage>
     get_phase(): ClientProcessorSealingPhase
     get_secret_throwaway_packages(): SecretThrowawayPackage[]
@@ -207,39 +207,31 @@ export type SingleSealRequest = {
     hashed_reveal_value_preimage: HexString,
     hashed_unseal_condition_root: HexString,
     hashed_metadata_root: HexString,
-    require_proof: boolean,
 }
 
 export type SingleSealRequestResponse = {
     address: HexString,
     circuit_id: HexString,
+    /** HE ciphertext of the processor's share: 8 chunk points, flattened x0,y0,x1,y1,... */
     cyphertexts: [HexString, HexString, HexString, HexString, HexString, HexString, HexString, HexString, HexString
         , HexString, HexString, HexString, HexString, HexString, HexString, HexString],
     empheral_keys: [HexString, HexString, HexString, HexString, HexString, HexString, HexString, HexString, HexString
         , HexString, HexString, HexString, HexString, HexString, HexString, HexString],
-    signature_S: HexString,
-    signature_R8x: HexString,
-    signature_R8y: HexString,    
+    /** Schnorr signature (R, s) over the seal message, by the processor's signing key. */
+    signature_s: HexString,
+    signature_Rx: HexString,
+    signature_Ry: HexString,
+    /** share·G for the encrypted share. */
     new_public_key: [HexString, HexString],
-    // severed_commitment_signature_S: HexString,
-    // severed_commitment_signature_R8x: HexString,
-    // severed_commitment_signature_R8y: HexString,
     severed_commitment_random_value: HexString,
-
-    proof: HexString,
-    public_signals: HexString[],
     hashed_unseal_condition_root: HexString,
     hashed_metadata_root: HexString,
-
 }
 
 export type SingleUnsealRequest = {
     address: HexString,
     circuit_id: HexString,
     public_key: [HexString, HexString]
-    signature_S: HexString,
-    signature_R8x: HexString,
-    signature_R8y: HexString,
     proof: HexString,
     public_signals: HexString[][],
     proofs:HexString[],
@@ -273,7 +265,7 @@ export type NihiliumSeal = {
     shared_metadata_root?: HexString,
     shared_proving_hints?: any,
     /**
-     * The vault's public key. Sealing generates a BabyJubJub keypair, seals the private key across the
+     * The vault's public key. Sealing generates a Bandersnatch keypair, seals the private key across the
      * threshold paths and keeps only this half, so anyone holding the seal can encrypt more data into
      * the vault without unsealing it. The matching private key exists again only after a successful
      * unseal.
@@ -281,23 +273,28 @@ export type NihiliumSeal = {
     vault_public_key?: VaultPublicKey,
 }
 
-/** A vault's public key: a BabyJubJub point, hex-encoded so it survives the seal's JSON round trip. */
+/** A Bandersnatch point, hex-encoded (32-byte big-endian coordinates) so it survives JSON round trips. */
 export type VaultPublicKey = {
     x: HexString;
     y: HexString;
 }
 
+/** The ECIES scheme every encrypted blob in a seal uses (crypto-rs `ecies`). */
+export const ECIES_ALG = "ECIES-BANDERSNATCH-HKDF256-AES256GCM" as const;
+
 /**
- * Data encrypted to a vault public key (ECIES over BabyJubJub with AES-256-GCM). `R` is the ephemeral
- * public key the recipient needs to re-derive the shared secret, which is what makes each blob
- * independently decryptable with nothing but the vault private key.
+ * ECIES over Bandersnatch: an ephemeral key `R`, a key derived with HKDF-SHA256 from the Diffie-Hellman
+ * shared point, and AES-256-GCM. Each blob decrypts with nothing but the recipient's private scalar.
  */
-export type VaultEncryptedBlob = {
-    alg: "ECIES-BJJ-AES256GCM";
+export type EciesEncryptedMessage = {
+    alg: typeof ECIES_ALG;
     R: VaultPublicKey;
     iv: HexString;
-    ciphertext: HexString;
+    ct: HexString;
 }
+
+/** Data encrypted to a vault public key. */
+export type VaultEncryptedBlob = EciesEncryptedMessage;
 
 /**
  * Exported from the NihiliumSeal, can be used to observer the seal status from the outside
@@ -306,13 +303,6 @@ export type NihiliumObserverPackage = {
 
 }
 
-export type ECCEncryptedMessage = {
-    ciphertextHex: HexString;
-    R: {
-        x: HexString;
-        y: HexString;
-    };
-}
 
 export type UnsealConditionTemplateExport = {
     name: string;
@@ -334,7 +324,7 @@ export type SingleShareSealPrivatePackage = PrivatePackage & {
     public_signals: any,
     public_key_he: [HexString, HexString],
     public_verification_key: [HexString, HexString],
-    encrypted_secret: ECCEncryptedMessage,
+    encrypted_secret: EciesEncryptedMessage,
     reveal_value: HexString,
     unseal_condition_root?: HexString,
     metadata_root?: HexString,

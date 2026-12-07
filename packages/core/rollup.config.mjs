@@ -17,14 +17,7 @@ export default {
     resolve({ 
       browser: true, 
       preferBuiltins: false,
-      mainFields: ['browser', 'module', 'main'],
-      // Force browser builds for these packages
-      alias: {
-        '@aztec/bb.js': '@aztec/bb.js/dest/browser/index.js',
-        '@noir-lang/noir_js': '@noir-lang/noir_js/lib/index.mjs',
-        '@noir-lang/acvm_js': '@noir-lang/acvm_js/web/acvm_js.js',
-        '@noir-lang/noirc_abi': '@noir-lang/noirc_abi/web/noirc_abi_wasm.js'
-      }
+      mainFields: ['browser', 'module', 'main']
     }),
     nodePolyfills({
       include: ['buffer', 'process', 'crypto', 'stream']

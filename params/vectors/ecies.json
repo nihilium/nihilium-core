@@ -1,0 +1,54 @@
+{
+  "cases": [
+    {
+      "blob": {
+        "R": {
+          "x": "0x61441bb8e6151ce7c8944774c72d9770d803e3caa27767106b9ed7ab31f52143",
+          "y": "0x53446ae3b7a07cfabe93b99ae1cbacb04607299d9038123bdde0ee2f45130f5a"
+        },
+        "alg": "ECIES-BANDERSNATCH-HKDF256-AES256GCM",
+        "ct": "0x7a2c2d9af7f9dad42747935ced98d6dd",
+        "iv": "0x02ddaba07c1e08ce734e7a4d"
+      },
+      "e": "5196012765051384851915120132952220905355731456231743569163056447898792189627",
+      "plaintext": ""
+    },
+    {
+      "blob": {
+        "R": {
+          "x": "0x5084b4cec86cf6fd1fa76db9e5ec66a5b2b8b63b2ff97b6d9a7d84b7300bfbb0",
+          "y": "0x223d790dbe8255dc4a92791824831ed1a249dad9a41fb57efc0f5d61796f504e"
+        },
+        "alg": "ECIES-BANDERSNATCH-HKDF256-AES256GCM",
+        "ct": "0x9371ba8d51fbcad30763b9d71800e61d279cf8f74b7b1ce4",
+        "iv": "0x25ac6fc2001724707f80877f"
+      },
+      "e": "6275942843685521582042397234863169719243519864977829493991448200516817359312",
+      "plaintext": "6e6968696c69756d"
+    },
+    {
+      "blob": {
+        "R": {
+          "x": "0x056dcaab8c62d14a6131273eddde7ee285867a319e02039cb4e2e41294613bd9",
+          "y": "0x5837d9a5c90530582678d2ae26089ed2388a5509b61dfd2fcb951dca0fc98518"
+        },
+        "alg": "ECIES-BANDERSNATCH-HKDF256-AES256GCM",
+        "ct": "0xb93cbb17ea1b2f9508ef8543b9772172b63879a7eb8a5e9f1b86814de44d43d352199eb7d402dbce12a512532dad978b5213d970e9e416338e22470fe189388e",
+        "iv": "0x7e51f573431104d9e7c63643"
+      },
+      "e": "2747125659698779514841534871149759982928318113874923008760755959268093547533",
+      "plaintext": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    }
+  ],
+  "meta": {
+    "file": "ecies.json",
+    "generated_by": "nihilium-cli vectors",
+    "suite": "NIH-BLS12381-BANDERSNATCH-P2T3-v1",
+    "suite_id": 1
+  },
+  "pk": [
+    "38699185800837189409322195080113422300944830288035221810799732246455878243266",
+    "2996477342607677284881899049335958205001927982067079986254158810767879720744"
+  ],
+  "sk": "6136561576781688161318647790716355553028575359635621918068340240439938309998"
+}

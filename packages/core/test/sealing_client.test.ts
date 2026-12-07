@@ -1,4 +1,6 @@
+import "./helpers/local_circuits";
 import { expect } from "chai";
+import * as crypto from "crypto";
 import chai from "chai";
 import chaiAsPromised from "chai-as-promised";
 import axios from "axios";
@@ -74,9 +76,6 @@ describe("NihiliumSealingClient + NihiliumUnsealingClient combinatorial-threshol
             abi: openingProofC.interface.fragments.map((f: any) => f),
         };
 
-        const encryptProofC = await ethers.getContractFactory("encrypt_proof");
-        await encryptProofC.deploy();
-
         const topLevelMerkleProofC = await ethers.getContractFactory("TopLevelMerkleProof");
         const topLevelMerkleProof = await topLevelMerkleProofC.deploy();
         deployedProtocolContracts[NETWORK_IDS.CUSTOM]["TopLevelMerkleProof"] = {
@@ -130,25 +129,23 @@ describe("NihiliumSealingClient + NihiliumUnsealingClient combinatorial-threshol
         processors = [];
         endpoints = [];
         for (let i = 0; i < N; i++) {
-            const he_encryption = cryptoTools.genKeypair();
-            const signing_key = cryptoTools.genKeypair();
-            const addsPubKey = await cryptoTools.deriveSigningPublicKey("0x" + signing_key.privKey.toString(16));
-
+            const secrets = { signing: "0x" + crypto.randomBytes(32).toString("hex"), he: "0x" + crypto.randomBytes(32).toString("hex") };
             const processor = new Processor(
-                "0x" + signing_key.privKey.toString(16),
-                "0x" + he_encryption.privKey.toString(16),
+                secrets.signing,
+                secrets.he,
                 deployedProtocolContracts[NETWORK_IDS.CUSTOM]["ChainedProofV2"].address,
                 deployedProtocolContracts[NETWORK_IDS.CUSTOM]["opening_proof"].address,
                 signers[0],
             );
             await processor.initialize();
             processors.push(processor);
+            const keys = await processor.get_public_keys();
 
             endpoints.push({
                 url: "http://proc.local/" + i, // distinct so the shim can route
                 is_tor: false,
-                public_verification_key: [addsPubKey[0], addsPubKey[1]],
-                public_he_encryption_key: cryptoTools.toBigIntArray(he_encryption.pubKey),
+                public_verification_key: keys.signing_public_key.map(BigInt) as [bigint, bigint],
+                public_he_encryption_key: keys.he_public_key.map(BigInt) as [bigint, bigint],
                 server_address: ("0x" + i.toString().padStart(40, "0")) as any,
             });
         }

@@ -63,7 +63,8 @@ type ZKEmailScenarioState = {
  * NihiliumUnsealingClient scenario mechanism in @nihilium/core). The unseal path is
  * [opening (per-processor) -> HashTie (per-processor) -> ZKEmail (shared)]:
  *
- *  - Generates a random hash-tie preimage and derives emailSubject = poseidon1(preimage). Only this hash
+ *  - Generates a random hash-tie preimage and derives emailSubject = hash_tie's tied_hash (the low 248 bits
+ *    of Sponge(HASH_TIE; preimage), so it fits ZKEmail's BN254 field). Only this hash
  *    is ever put in the email, so the per-processor reveal_value stays hidden behind it.
  *  - Drives the recovery-email exchange: POST the subject to the service, wait until it is accepted, then
  *    the ZKEmail resolver polls for the finished proof.
@@ -184,7 +185,7 @@ export class ZKEmailUnsealingClient extends nhsdk.NihiliumUnsealingClient {
         let scenario = this.getScenarioState<ZKEmailScenarioState>();
         if (!scenario.emailSubject) {
             const hashTiedPreimage = nhsdk.cryptoTools.generateRandom248BitNumber().toString();
-            const emailSubject = nhsdk.utils.toPaddedHex(nhsdk.cryptoTools.poseidonTools.poseidon1([BigInt(hashTiedPreimage)]));
+            const emailSubject = nhsdk.utils.toPaddedHex(nhsdk.cryptoTools.hashTools.hashTieDigest(BigInt(hashTiedPreimage)));
             await this.setScenarioState({ hashTiedPreimage, emailSubject });
             scenario = this.getScenarioState<ZKEmailScenarioState>();
         }

@@ -1,4 +1,5 @@
 import * as nhsdk from "@nihilium/core";
+import { poseidon9 } from "poseidon-lite";
 
 /**
  * The field element ZKEmailModule expects as `email_address_hash`, and which the circuit exposes as
@@ -45,5 +46,6 @@ export function hashEmailAddress(emailAddress: string): string {
     }
     senderPacked[8] = packed;
 
-    return nhsdk.utils.toPaddedHex(nhsdk.cryptoTools.poseidonTools.poseidon9(senderPacked));
+    // ZKEmail's circuits stay on BN254, so this is circomlib Poseidon over the BN254 field, not the protocol hash.
+    return nhsdk.utils.toPaddedHex(poseidon9(senderPacked));
 }

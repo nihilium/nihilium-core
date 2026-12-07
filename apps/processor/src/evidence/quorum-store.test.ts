@@ -95,7 +95,7 @@ describe('QuorumEvidenceStore', () => {
       op: 'unseal',
       request: { proofs: [] },
       response: { unpacked_private_scalar: '42' },
-      meta: { chainId: '43113' },
+      meta: { chainId: '421614' },
     });
     assert.ok(record.id);
   });

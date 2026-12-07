@@ -32,9 +32,9 @@ bundlers are unaffected.
 
 Both re-export `src/common_index.ts`, the shared surface, mirroring the layout of `@nihilium/core`.
 
-The split exists because a single browser bundle cannot run under Node: it resolves `snarkjs` to its
-browser entry, whose prover is created from a `blob:` URL that Node's `Worker` cannot load — a
-failure that appears only at `fullProve`, never at import. The Node build resolves the `node`
+The split exists because a single browser bundle cannot run under Node: browser entries of
+dependencies may create workers from `blob:` URLs that Node's `Worker` cannot load — a failure that
+appears only when proving, never at import. The Node build resolves the `node`
 condition instead and leaves published dependencies external so they run their own environment
 logic rather than being re-plumbed by a bundler.
 
@@ -224,7 +224,7 @@ service, and a ZK proof of that reply satisfies the unseal conditions. The unsea
 `[opening → HashTie → ZKEmail]`, compiled from `zk-email-full.json`; the only user input it needs is a
 hash of the recovery address, so the address itself is never published.
 
-Sealing mints a **BabyJubJub vault keypair**: the private half is what the k-of-n threshold protects and
+Sealing mints a **Bandersnatch vault keypair**: the private half is what the k-of-n threshold protects and
 is then discarded, and the public half is published on the seal. Your value is encrypted *to that public
 key*, which is why more data can be added to the same vault later with no unseal and no network — see
 [Encrypting into the vault later](#encrypting-into-the-vault-later).

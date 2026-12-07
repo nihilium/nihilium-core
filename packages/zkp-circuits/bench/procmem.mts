@@ -64,7 +64,7 @@ export class MarkerSampler {
             this.r.baseline = this.current;
             if (proof) this.r.proof = proof;
         }
-        if (e.event === "zkey-parsed") this.r.zkeyParseMs = e.ms;
+        if (e.event === "key-parsed") this.r.keyParseMs = e.ms;
         if (e.event === "iter-start") this.iterPeak = this.current;
         if (e.event === "iter-end" && e.timed) {
             this.sample();
@@ -91,11 +91,13 @@ export function printTable(title: string, results: Record<string, any>, labels: 
     console.log();
 }
 
-/** Verifies a variant's first proof with snarkjs in the runner process (outside the measured tree). */
-export async function verifyInRunner(r: { proof?: any; ok: boolean }, vkeyPath: string): Promise<void> {
+/** Verifies a variant's first proof with the crypto-rs verifier in the runner process (outside the measured tree). */
+export async function verifyInRunner(r: { proof?: any; ok: boolean }, arkvkPath: string): Promise<void> {
     if (!r.proof) return; // native bench verifies internally and reports ok itself
-    const snarkjs = (await import("snarkjs")) as any;
-    const vkey = JSON.parse(fs.readFileSync(vkeyPath, "utf8"));
-    r.ok = await snarkjs.groth16.verify(vkey, r.proof.publicSignals, r.proof.proof);
+    const { createRequire } = await import("node:module");
+    const rs = createRequire(import.meta.url)("@nihilium/crypto-rs");
+    const verifier = new rs.Groth16Verifier(fs.readFileSync(arkvkPath));
+    r.ok = verifier.verify(Buffer.from(r.proof.proof.slice(2), "hex"), r.proof.publicSignals);
+    verifier.free();
     delete r.proof;
 }

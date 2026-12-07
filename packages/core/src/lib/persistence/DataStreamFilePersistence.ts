@@ -3,7 +3,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import MerkleTree from 'fixed-merkle-tree';
 import { GlobalLeafEntry, IDataStreamPersistence, OnChainPublishingState } from './types';
-import { createMimcMerkelTree, treeHasher, keccakTreeHasher } from '../utils';
+import { createKeccakMerkelTree, keccakTreeHasher } from '../utils';
 import { Level } from 'level';
 const defaultDepth = 24;
 export class DataStreamFilePersistence implements IDataStreamPersistence {
@@ -16,7 +16,7 @@ export class DataStreamFilePersistence implements IDataStreamPersistence {
     private readonly ON_CHAIN_PUBLISHING_STATE_FILE = 'onchain_publishing_state.json';
     private readonly LV_INDEX_DB = 'lv_index.level';
     private lv_index_db: Level<string, number[]>;
-    constructor(folderPath: string, createMerkelTree: (depth: number, leaves: string[]) => Promise<MerkleTree> = createMimcMerkelTree) {
+    constructor(folderPath: string, createMerkelTree: (depth: number, leaves: string[]) => Promise<MerkleTree> = createKeccakMerkelTree) {
         this.folderPath = folderPath;
         this.lv_index_db = new Level(path.join(this.folderPath, this.LV_INDEX_DB));
         this.ensureFolderExists();

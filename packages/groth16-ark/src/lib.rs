@@ -1,162 +1,138 @@
-//! arkworks Groth16 prover that consumes the existing snarkjs/circom artifacts unchanged:
-//! the `.zkey` from the trusted setup and the `.wtns` produced by the circom witness wasm.
-//! Output is shaped exactly like `snarkjs.groth16.fullProve` so callers need no changes.
+//! arkworks Groth16 toolchain on BLS12-381 for circom circuits. It replaces snarkjs entirely:
+//!
+//! - `r1cs`: read the circom `.r1cs` (the constraint matrices);
+//! - `setup`: arkworks key generation over those matrices (`ark-setup dev`, deterministic and INSECURE for now);
+//! - `arkkey`: the proving-key (`.arkkey`) and verifying-key (`.arkvk`) file formats;
+//! - `prove` / `wtns`: prove from a circom witness;
+//! - `eip2537`: the 512-byte proof encoding the EVM precompiles use, which is the proof format everywhere;
+//! - `verify`: native and wasm verification;
+//! - `solidity`: the on-chain verifier generator (`vk2sol`).
+//!
+//! circom is only the compiler (`--prime bls12381`). The QAP is arkworks' standard libsnark reduction (see `qap`).
 pub mod arkkey;
+pub mod ceremony;
+pub mod eip2537;
 pub mod qap;
+pub mod r1cs;
+pub mod setup;
+pub mod solidity;
+pub mod verify;
 pub mod wtns;
-pub mod zkey;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "wasm-bindings"))]
 mod wasm;
 
-use ark_bn254::{Bn254, Fr};
 use ark_ff::{BigInteger, PrimeField, UniformRand};
 use ark_groth16::{Groth16, Proof};
+use qap::MatrixReduction;
 use num_bigint::BigUint;
 use serde_json::json;
 
-pub use qap::CircomReduction;
-pub use zkey::{read_zkey, ZKey};
+pub type Curve = ark_bls12_381::Bls12_381;
+pub type Fr = ark_bls12_381::Fr;
+pub type Fq = ark_bls12_381::Fq;
+pub type G1Affine = ark_bls12_381::G1Affine;
+pub type G2Affine = ark_bls12_381::G2Affine;
 
-/// Loads a proving key from either a snarkjs `.zkey` or the native format in `arkkey`.
-pub fn read_any_key(bytes: &[u8]) -> Result<ZKey, String> {
-    if arkkey::is_ark_key(bytes) {
-        arkkey::read_ark_key(bytes).map_err(|e| format!("invalid ark key: {e}"))
+/// Curve id stored in key files: 1 = BLS12-381. (The retired v1 key files were BN254.)
+pub const CURVE_ID: u8 = 1;
+
+/// Re-exported so embedders (crypto-rs) can name the key types without a second dependency.
+pub use ark_groth16;
+pub use arkkey::{read_ark_key, read_ark_vk, write_ark_key, write_ark_vk, ProvingArtifact, VerifyingArtifact};
+
+/// Parse a canonical scalar-field element (decimal or 0x-hex). Values >= r are rejected, not reduced.
+pub fn fr_from_str(s: &str) -> Result<Fr, String> {
+    let s = s.trim();
+    let n = if let Some(h) = s.strip_prefix("0x") {
+        BigUint::parse_bytes(h.as_bytes(), 16)
     } else {
-        read_zkey(bytes).map_err(|e| format!("invalid zkey: {e}"))
+        BigUint::parse_bytes(s.as_bytes(), 10)
     }
+    .ok_or_else(|| format!("not an integer: {s:?}"))?;
+    if n >= Fr::MODULUS.into() {
+        return Err(format!("{s} is not below the BLS12-381 scalar field modulus"));
+    }
+    Ok(Fr::from_le_bytes_mod_order(&n.to_bytes_le()))
 }
 
-/// Proves with the given full witness (`witness[0] == 1`, then public signals, then private).
-/// Returns the proof and the public signals `witness[1..=n_public]`.
-pub fn prove(zkey: &ZKey, witness: &[Fr]) -> Result<(Proof<Bn254>, Vec<Fr>), String> {
-    if witness.len() != zkey.n_vars {
-        return Err(format!(
-            "witness has {} elements, zkey expects {}",
-            witness.len(),
-            zkey.n_vars
-        ));
-    }
-    let mut rng = rand::rngs::OsRng;
-    let r = Fr::rand(&mut rng);
-    let s = Fr::rand(&mut rng);
-    let proof = Groth16::<Bn254, CircomReduction>::create_proof_with_reduction_and_matrices(
-        &zkey.pk,
-        r,
-        s,
-        &zkey.matrices,
-        zkey.matrices.num_instance_variables,
-        zkey.matrices.num_constraints,
-        witness,
-    )
-    .map_err(|e| e.to_string())?;
-    Ok((proof, witness[1..=zkey.n_public].to_vec()))
-}
-
-fn dec<F: PrimeField>(f: &F) -> String {
+pub fn fr_to_dec(f: &Fr) -> String {
     BigUint::from_bytes_le(&f.into_bigint().to_bytes_le()).to_string()
 }
 
-/// `{ proof, publicSignals }` exactly as `snarkjs.groth16.fullProve` returns it:
-/// decimal strings, projective "1" coordinates, Fq2 as [c0 (real), c1 (imaginary)].
-pub fn to_snarkjs_json(proof: &Proof<Bn254>, public_signals: &[Fr]) -> serde_json::Value {
-    json!({
-        "proof": {
-            "pi_a": [dec(&proof.a.x), dec(&proof.a.y), "1"],
-            "pi_b": [
-                [dec(&proof.b.x.c0), dec(&proof.b.x.c1)],
-                [dec(&proof.b.y.c0), dec(&proof.b.y.c1)],
-                ["1", "0"]
-            ],
-            "pi_c": [dec(&proof.c.x), dec(&proof.c.y), "1"],
-            "protocol": "groth16",
-            "curve": "bn128"
-        },
-        "publicSignals": public_signals.iter().map(dec).collect::<Vec<_>>()
-    })
+fn check_witness(key: &ProvingArtifact, witness: &[Fr]) -> Result<(), String> {
+    if witness.len() != key.n_vars {
+        return Err(format!("witness has {} elements, key expects {}", witness.len(), key.n_vars));
+    }
+    Ok(())
 }
 
-/// `prove` with caller-chosen blinding factors `r`, `s` (snarkjs draws the same two, in that
-/// order). Only for reproducing a proof bit for bit: two proofs sharing `r`, `s` leak the witness.
-// Kept below everything else on purpose: panic messages embed line numbers, so code added above
-// would change the browser wasm builds that are pinned on IPFS (ark_prover*.wasm). For the same
-// reason it only exists with the `fixed-randomness` feature (the Node build).
-#[cfg(feature = "fixed-randomness")]
-pub fn prove_with_randomness(zkey: &ZKey, witness: &[Fr], r: Fr, s: Fr) -> Result<(Proof<Bn254>, Vec<Fr>), String> {
-    if witness.len() != zkey.n_vars {
-        return Err(format!("witness has {} elements, zkey expects {}", witness.len(), zkey.n_vars));
-    }
-    let proof = Groth16::<Bn254, CircomReduction>::create_proof_with_reduction_and_matrices(
-        &zkey.pk,
+/// Prove with the full witness in circom wire order (`witness[0] == 1`, then public signals, then private).
+/// Returns the proof and the public signals `witness[1..=n_public]`.
+pub fn prove(key: &ProvingArtifact, witness: &[Fr]) -> Result<(Proof<Curve>, Vec<Fr>), String> {
+    let mut rng = rand::rngs::OsRng;
+    let r = Fr::rand(&mut rng);
+    let s = Fr::rand(&mut rng);
+    prove_inner(key, witness, r, s)
+}
+
+fn prove_inner(key: &ProvingArtifact, witness: &[Fr], r: Fr, s: Fr) -> Result<(Proof<Curve>, Vec<Fr>), String> {
+    check_witness(key, witness)?;
+    let proof = Groth16::<Curve, MatrixReduction>::create_proof_with_reduction_and_matrices(
+        &key.pk,
         r,
         s,
-        &zkey.matrices,
-        zkey.matrices.num_instance_variables,
-        zkey.matrices.num_constraints,
+        &key.matrices,
+        key.matrices.num_instance_variables,
+        key.matrices.num_constraints,
         witness,
     )
     .map_err(|e| e.to_string())?;
-    Ok((proof, witness[1..=zkey.n_public].to_vec()))
+    Ok((proof, witness[1..=key.n_public].to_vec()))
+}
+
+/// `{ proof: "0x…" (512-byte EIP-2537 encoding), publicSignals: [decimal…] }`
+pub fn proof_json(proof: &Proof<Curve>, public_signals: &[Fr]) -> serde_json::Value {
+    json!({
+        "proof": format!("0x{}", hex::encode(eip2537::proof_to_bytes(proof))),
+        "publicSignals": public_signals.iter().map(fr_to_dec).collect::<Vec<_>>(),
+    })
+}
+
+/// `prove` with caller-chosen blinding factors, to compare the wasm and native provers bit for bit. Two proofs that
+/// share `r`, `s` leak the witness, so this exists only with the `fixed-randomness` feature (Node test builds).
+#[cfg(feature = "fixed-randomness")]
+pub fn prove_with_randomness(key: &ProvingArtifact, witness: &[Fr], r: Fr, s: Fr) -> Result<(Proof<Curve>, Vec<Fr>), String> {
+    prove_inner(key, witness, r, s)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ark_groth16::prepare_verifying_key;
-    use std::path::PathBuf;
-
-    fn artifact(rel: &str) -> Option<Vec<u8>> {
-        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(rel);
-        std::fs::read(&p).ok()
-    }
-
-    fn roundtrip(circuit: &str, expected_public: usize) {
-        let zkey_path = format!("zkp-circuits/circom-circuits/build/{circuit}/groth16_pkey.zkey");
-        let wtns_path = format!("zkp-circuits/bench/fixtures/{circuit}.wtns");
-        let (Some(zk), Some(wt)) = (artifact(&zkey_path), artifact(&wtns_path)) else {
-            eprintln!("skipping {circuit}: build artifacts or fixtures missing");
-            return;
-        };
-        let zkey = read_zkey(&zk).expect("zkey parses");
-        assert_eq!(zkey.n_public, expected_public);
-        let witness = wtns::read_wtns(&wt).expect("wtns parses");
-        let (proof, public) = prove(&zkey, &witness).expect("proves");
-        let pvk = prepare_verifying_key(&zkey.pk.vk);
-        assert!(Groth16::<Bn254, CircomReduction>::verify_proof(&pvk, &proof, &public).unwrap());
-        let mut bad = public.clone();
-        bad[0] += Fr::from(1u64);
-        assert!(!Groth16::<Bn254, CircomReduction>::verify_proof(&pvk, &proof, &bad).unwrap());
-    }
+    use crate::r1cs::tests::{cubic, cubic_witness};
 
     #[test]
-    fn ark_key_roundtrip() {
-        let zkey_path = "zkp-circuits/circom-circuits/build/opening_proof/groth16_pkey.zkey";
-        let wtns_path = "zkp-circuits/bench/fixtures/opening_proof.wtns";
-        let (Some(zk), Some(wt)) = (artifact(zkey_path), artifact(wtns_path)) else {
-            eprintln!("skipping ark_key_roundtrip: build artifacts or fixtures missing");
-            return;
-        };
-        let zkey = read_zkey(&zk).unwrap();
-        let witness = wtns::read_wtns(&wt).unwrap();
-        for compress in [false, true] {
-            let bytes = arkkey::write_ark_key(&zkey, compress).unwrap();
-            let back = read_any_key(&bytes).unwrap();
-            assert_eq!(back.pk, zkey.pk);
-            assert_eq!(back.matrices.a, zkey.matrices.a);
-            assert_eq!(back.matrices.b, zkey.matrices.b);
-            let (proof, public) = prove(&back, &witness).unwrap();
-            let pvk = prepare_verifying_key(&zkey.pk.vk);
-            assert!(Groth16::<Bn254, CircomReduction>::verify_proof(&pvk, &proof, &public).unwrap());
+    fn prove_verify_synthetic() {
+        let key = setup::dev_setup(&cubic(), [7u8; 32], 1).unwrap();
+        let w = cubic_witness(3);
+        let (proof, public) = prove(&key, &w).unwrap();
+        assert_eq!(public, vec![Fr::from(35u64)]);
+        let bytes = eip2537::proof_to_bytes(&proof);
+        assert!(verify::verify(&key.pk.vk, &bytes, &public).unwrap());
+        assert!(!verify::verify(&key.pk.vk, &bytes, &[Fr::from(36u64)]).unwrap());
+        // wrong witness length
+        assert!(prove(&key, &w[..4]).is_err());
+        // a witness that violates a constraint does not give a valid proof
+        let mut bad = w.clone();
+        bad[3] += Fr::from(1u64);
+        if let Ok((p, pubs)) = prove(&key, &bad) {
+            assert!(!verify::verify(&key.pk.vk, &eip2537::proof_to_bytes(&p), &pubs).unwrap());
         }
     }
 
     #[test]
-    fn hash_tie_roundtrip() {
-        roundtrip("hash_tie", 2);
-    }
-
-    #[test]
-    fn opening_proof_roundtrip() {
-        roundtrip("opening_proof", 11);
+    fn strict_scalars() {
+        assert!(fr_from_str("52435875175126190479447740508185965837690552500527637822603658699938581184513").is_err());
+        assert_eq!(fr_from_str("0x10").unwrap(), Fr::from(16u64));
     }
 }

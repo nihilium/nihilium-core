@@ -1,132 +1,20 @@
 import { ProcessorEndpoint, ClientProcessorSealingPhase, SecretThrowawayPackage, PROTOCOL_PROCESSOR_PATHS, RevealConditions, SingleSealRequestResponse, SingleSealRequest, RevealConditionRequest, SingleSealStoragePackage, RevealCondition, SingleUnsealRequest } from "../../types/protocol/common";
 import { IClientSingleShareSealingProcess } from "../../types/protocol/common";
-// import { BigNumber } from "ethers";
 import { circomOpeningProof, cryptoTools } from "@nihilium/zkp-circuits";
-import { poseidon1, poseidon2, poseidon4 } from "poseidon-lite"
-// import { splitLargeNumber } from "../tools";
 import axios from "axios";
-//import { circuit_KEY_HE_ADD, circuit_SEVERED_COMMITMENT, EnvSettings, get_env_settings } from "../env_settings";
-//import { circuit_ENCRYPT_PROOF } from "../env_settings";
-
-// import { PubKey } from "@nihilium/noir-circuits";
-import { hexToBytes } from "@noble/hashes/utils";
 import { IDualDataStream } from "../data_stream/types";
-// /import { validated_sig_he_addInputType } from "@nihilium/zkp-circuits";
-//import { encryptProofCircuit } from "@nihilium/zkp-circuits";
 import { UnsealConditionTemplate } from "../unseal_conditions/collections/UnsealConditionTemplate";
-import { UnsealConditionCollection } from "../unseal_conditions/collections/UnsealConditionCollection";
-import { toPaddedHex } from "../utils";
 import { PaymentProvider, hashRequestBody } from "./payments";
 
+const { hashTools } = cryptoTools;
 
-
-const metadata_root_hash = (metadata_root: bigint, reveal_value_preimage: bigint) => {
-    return poseidon2([cryptoTools.shrinkToBits(metadata_root, 247), reveal_value_preimage]).toString()
-}
-
-const genCircuitInputsHEAdd = (   
-    pubKey: cryptoTools.PubKey,    
-    value:bigint,
-    points:cryptoTools.BabyJubExtPoint[],
-    empheralKeys:cryptoTools.BabyJubExtPoint[],
-    validationKey: any[],
-    originalPublicKey: any[],
-    signature:any,
-    preimage:bigint,
-    random_severed_commit: bigint,
-    unseal_condition_root: bigint,
-    metadata_root: bigint,
-    nonces: bigint[] = []
-) => {
-    
-    var noncesAdd = nonces;
-    if(nonces.length == 0) {
-        noncesAdd = cryptoTools.generateNonces();
-    }
-    /*
-    signal input input_add;
-    //public key for encryption
-    signal input publicKey[2];
-    //nonce key for encryption
-    signal input nonceKey_add[4];
-    //TODO:signature validation & message_base validation
-    //Original cihpertext from signature
-    signal input point_org[8];    
-    signal input ephemeralKey_org[8];
-
-
-    **/
-    let pubKeyXY = cryptoTools.toBigIntArray(pubKey)
-    let heAddPubKey = {
-        x: pubKeyXY[0].toString(),
-        y: pubKeyXY[1].toString()
-    }
-    
-    let input_encrypt: any = {
-        input_add: value.toString(),
-        nonceKey: noncesAdd.map(n => n.toString()),
-        point_org: points.map(point => {    
-            var c = cryptoTools.toBigIntArray(point)
-            return {
-                x: c[0].toString(),
-                y: c[1].toString()
-            }
-        }),
-        ephemeralKey_org: empheralKeys.map(key => {
-            var c = cryptoTools.toBigIntArray(key)
-            return {
-                x: c[0].toString(),
-                y: c[1].toString()
-            }
-        }),
-        publicKey: heAddPubKey,
-        severed_commit_preimage: preimage.toString(),
-        severed_random_value: random_severed_commit.toString(),
-        A:{x: validationKey[0].toString(), y: validationKey[1].toString()},
-        R8x: signature.R8[0].toString(),
-        R8y: signature.R8[1].toString(),
-        S: signature.S.toString(),
-        corresponding_public_key: {x: originalPublicKey[0].toString(), y: originalPublicKey[1].toString()},
-        unseal_condition_root: unseal_condition_root.toString(),
-        metadata_root: metadata_root.toString()
-    };
-    var input_circom: any = {}
-   
-        input_circom = {
-            input_add: value.toString(),
-            nonceKey_add: noncesAdd.map(n => n.toString()),
-            point_org: points.map(n => cryptoTools.toBigIntArray(n)).flat().map(n => n.toString()),
-            ephemeralKey_org: empheralKeys.map(n => cryptoTools.toBigIntArray(n)).flat().map(n => n.toString()),
-
-            publicKey: [pubKeyXY[0].toString(), pubKeyXY[1].toString()],
-            severed_commit_preimage: preimage.toString(),
-            severed_random_value: random_severed_commit.toString(),
-            // Ax: babyJub.F.toObject(validationKey[0]),
-            // Ay: babyJub.F.toObject(validationKey[1]),
-            // R8x: babyJub.F.toObject(signature.R8[0]),
-            // R8y: babyJub.F.toObject(signature.R8[1]),
-            Ax: validationKey[0].toString(),
-            Ay: validationKey[1].toString(),
-            R8x: signature.R8[0].toString(),
-            R8y: signature.R8[1].toString(),
-            S: signature.S,
-            
-            corresponding_public_key: [originalPublicKey[0].toString(), originalPublicKey[1].toString()],
-            unseal_condition_root: unseal_condition_root.toString(),
-            metadata_root: metadata_root.toString(),
-            
-        }
-    
-    return { encoded: input_encrypt, plain: {}, input_circom };
-};
+/** The metadata root as the opening proof takes it: reduced to VALUE_BITS so share + input_add + metadata_root cannot overflow. */
+const shrinkMetadataRoot = (metadata_root: bigint) => cryptoTools.shrinkToBits(metadata_root, cryptoTools.VALUE_BITS);
 
 export class ClientSingleShareSealingProcess implements IClientSingleShareSealingProcess {
     //Library fields to be loaded once
     // private poseidon: any;
-    // private babyJub: any;
     //private eddsa: any;   
-    private zkeddsa: any;
-    //private env_settings: EnvSettings;
     private processor: ProcessorEndpoint;
     private phase: ClientProcessorSealingPhase;
     
@@ -140,7 +28,6 @@ export class ClientSingleShareSealingProcess implements IClientSingleShareSealin
     private reveal_value_preimage: bigint;
     private data_stream_group_preimage: bigint;
     private metadata_root: bigint;
-    private keypair: cryptoTools.PrivKey; //This is on the top level so we can store it as part of state
     private paymentProvider: PaymentProvider | null;
     //private severed_commitment_preimage: bigint;
     //private secretThrowawayPackages: SecretThrowawayPackage[] = [];
@@ -158,7 +45,6 @@ export class ClientSingleShareSealingProcess implements IClientSingleShareSealin
         this.processor = processor;
         this.secret = 0n;
         this.phase = ClientProcessorSealingPhase.NOT_STARTED;
-        this.keypair = cryptoTools.genPrivKey();
         this.reveal_value_preimage = 0n;
         this.data_stream_group_preimage = 0n;
         this.metadata_root = 0n;
@@ -198,14 +84,12 @@ export class ClientSingleShareSealingProcess implements IClientSingleShareSealin
         if(this.phase != ClientProcessorSealingPhase.NOT_STARTED) {
             throw new Error("Sealing process already started");
         }
-        this.zkeddsa = await import("@zk-kit/eddsa-poseidon");
         this.reveal_value_preimage = cryptoTools.generateRandom248BitNumber();
         this.metadata_root = metadata_root;
         //this.poseidon = await buildPoseidon();
         //this.env_settings = await get_env_settings();
-        //this.babyJub = await buildBabyjub();
         var enhanced_template_inputs = Object.assign({}, template_inputs)
-        enhanced_template_inputs["UnsealOpeningModule_0:metadata_root_hash"] = poseidon1([cryptoTools.shrinkToBits(this.metadata_root, 247)]);
+        enhanced_template_inputs["UnsealOpeningModule_0:metadata_root_hash"] = hashTools.metadataRootHash(shrinkMetadataRoot(this.metadata_root));
         console.log("Metadata root: " + this.metadata_root.toString(16));
         console.log("Metadata root hash: " , enhanced_template_inputs );
         //TODO: this should be caluclated from the reveal conditions
@@ -217,8 +101,6 @@ export class ClientSingleShareSealingProcess implements IClientSingleShareSealin
         
         // this.data_stream_group_preimage = generateRandom248BitNumber();
         this.secret = secret;
-        
-        this.keypair = cryptoTools.genPrivKey();
         this.phase = ClientProcessorSealingPhase.GENERATING_SECRETS;
         //await encryptProofCircuit.init()
         // Implementation will be added later
@@ -230,8 +112,8 @@ export class ClientSingleShareSealingProcess implements IClientSingleShareSealin
  * the (paid) response before the heavy, crash-prone process_seal_response — a crash during proving
  * then resumes locally and never re-charges the processor.
  */
-async post_commitment_request(require_proof: boolean = false): Promise<SingleSealRequestResponse> {
-    const commitment_request = await this.request_commitment(require_proof, false);
+async post_commitment_request(): Promise<SingleSealRequestResponse> {
+    const commitment_request = await this.request_commitment();
     const request_url = this.processor.url + PROTOCOL_PROCESSOR_PATHS.REQUEST_SEAL;
 
     const headers: Record<string, string> = {};
@@ -251,229 +133,138 @@ async post_commitment_request(require_proof: boolean = false): Promise<SingleSea
     return response.data;
 }
 
-async request_commitment_to_processor(require_proof: boolean = false): Promise<SingleSealStoragePackage> {
-    const response = await this.post_commitment_request(require_proof);
+async request_commitment_to_processor(): Promise<SingleSealStoragePackage> {
+    const response = await this.post_commitment_request();
     return await this.process_seal_response(response);
 }
 
-    async request_commitment( require_proof: boolean = false, call_processor: boolean = true): Promise<SingleSealRequest> {
-       
+    /** The commitments the processor signs; recomputed identically when its response is processed. */
+    private seal_commitments(): cryptoTools.SealCommitments {
+        return hashTools.sealCommitments(this.reveal_value_preimage, shrinkMetadataRoot(this.metadata_root), this.field_unseal_root());
+    }
+
+    /**
+     * The unseal root as a field element. The root is a keccak value; the circuit and the processor (which
+     * reduces the unseal path root the same way) work with it mod the field modulus.
+     */
+    private field_unseal_root(): bigint {
+        return this.unseal_condition_root % cryptoTools.FIELD_MODULUS;
+    }
+
+    async request_commitment(): Promise<SingleSealRequest> {
         if(this.phase != ClientProcessorSealingPhase.GENERATING_SECRETS) {
             throw new Error("Sealing process not in generating secrets phase");
         }
-        var splitScalar = cryptoTools.splitLargeNumber(this.keypair)
-        if(splitScalar.length != 8) {
-            
-            throw new Error("Invalid scalar" +splitScalar.length );
-        }
-
-        var hashed_reveal_value_preimage = poseidon1([this.reveal_value_preimage])
+        const c = this.seal_commitments();
         const top_level_request: SingleSealRequest = {
             "address": "", //TODO chainedproofaddress
             "circuit_id": "", //TODO chainedproofcircuit
-            "hashed_reveal_value_preimage": hashed_reveal_value_preimage.toString(),
-            "hashed_metadata_root": metadata_root_hash(this.metadata_root, this.reveal_value_preimage),
-            //"hashed_severed_commitment_preimage": bufferToBigInt(this.poseidon([this.severed_commitment_preimage])).toString(16),
-            "hashed_unseal_condition_root": poseidon2([this.unseal_condition_root, hashed_reveal_value_preimage]).toString(),
-            "require_proof": require_proof
+            "hashed_reveal_value_preimage": c.severed.toString(),
+            "hashed_metadata_root": c.metadataCommit.toString(),
+            "hashed_unseal_condition_root": c.unsealRootCommit.toString(),
         }
         this.phase = ClientProcessorSealingPhase.PROCESSING_COMMITMENT;
-        
-        
-
         return top_level_request;
-        //this.revealConditions = response.data.signed_reveal_conditions;
-        
-        // Implementation will be added later
+    }
+
+    private fail(message: string): never {
+        this.phase = ClientProcessorSealingPhase.ERROR;
+        throw new Error(message);
     }
 
     async process_seal_response(processor_response: SingleSealRequestResponse): Promise<SingleSealStoragePackage> {
         if(this.phase != ClientProcessorSealingPhase.PROCESSING_COMMITMENT) {
             throw new Error("Sealing process not in processing commitment phase");
         }
-        if(processor_response.proof){
-
-            // var proof_valid = await encryptProofCircuit.verifyProof({
-            //     proof: hexToBytes(processor_response.proof),
-            //     publicSignals: processor_response.public_signals,
-            // })
-            // if(!proof_valid) {
-                this.phase = ClientProcessorSealingPhase.ERROR;
-                throw new Error("Failed to verify proof");
-            //}
+        const signingKey: cryptoTools.Point = [BigInt(this.processor.public_verification_key[0]), BigInt(this.processor.public_verification_key[1])];
+        const heKey: cryptoTools.Point = [BigInt(this.processor.public_he_encryption_key[0]), BigInt(this.processor.public_he_encryption_key[1])];
+        const original = cryptoTools.ciphertextFromFlat(processor_response.cyphertexts, processor_response.empheral_keys);
+        const cpk: cryptoTools.Point = [BigInt(processor_response.new_public_key[0]), BigInt(processor_response.new_public_key[1])];
+        const random = BigInt(processor_response.severed_commitment_random_value);
+        const signature: cryptoTools.SchnorrSignature = {
+            R: [BigInt(processor_response.signature_Rx), BigInt(processor_response.signature_Ry)],
+            s: BigInt(processor_response.signature_s),
+        };
+        // The processor must have signed exactly our commitments; the opening proof checks the same signature.
+        const commitments = this.seal_commitments();
+        if (BigInt(processor_response.hashed_metadata_root) !== commitments.metadataCommit
+            || BigInt(processor_response.hashed_unseal_condition_root) !== commitments.unsealRootCommit) {
+            this.fail("Processor response does not echo the requested commitments");
         }
-     
-      
-        var msg = cryptoTools.hashCypherText(processor_response.cyphertexts.map(bigint => BigInt(bigint)),
-         processor_response.empheral_keys.map(bigint => BigInt(bigint)),
-         [BigInt(processor_response.new_public_key[0]), 
-         BigInt(processor_response.new_public_key[1])],
-         poseidon1([this.reveal_value_preimage]),
-         BigInt(processor_response.severed_commitment_random_value),
-         poseidon2([this.unseal_condition_root, poseidon1([this.reveal_value_preimage])]),
-         BigInt(processor_response.hashed_metadata_root)
-         )
-        //var hashed_reveal_value_preimage = bufferToBigInt(this.poseidon([this.reveal_value_preimage])).toString(16)
-        var hashed_reveal_value_preimage = poseidon1([this.reveal_value_preimage])
-        
-        var sig:any =  {
-            S: BigInt(processor_response.signature_S), 
-            R8: [
-                BigInt(processor_response.signature_R8x), 
-                BigInt(processor_response.signature_R8y)
-            ]
-            
+        for (const p of [cpk, signature.R, ...original.encrypted_messages, ...original.ephemeral_keys]) {
+            if (!cryptoTools.isValidPoint(p)) this.fail("Processor response contains a point outside the prime-order subgroup");
         }
-        
-
-       
-        
-        var signatureValid = this.zkeddsa.verifySignature(msg, 
-            sig, [this.processor.public_verification_key[0], this.processor.public_verification_key[1] ]); //TODO not on curve?
-       
-       var hashed_preimage_plus_random_value = poseidon2([
-            hashed_reveal_value_preimage,
-            //NOTE: we need to send the random value plain and NOT as a buffer
-            //Whilst the hashed value must be a buffer
-            BigInt(processor_response.severed_commitment_random_value)
-        ])
-      
-        if(!signatureValid) {
-            this.phase = ClientProcessorSealingPhase.ERROR;
-            throw new Error("Failed to verify proof");
+        const message = hashTools.sealMessage(original, cpk, commitments, random);
+        if (!cryptoTools.schnorrVerify(signingKey, message, signature)) {
+            this.fail("Invalid processor signature on the seal response");
         }
 
-        
-        
+        //Note the random number is very import to be random and not signed as part of the request.
+        //This is important as the processor knows the other part of the combined private key.
+        //It could then figure out a relation between the seal and unseal request.
+        //This does mean we can have infinite possible combinations of private keys generated
+        //However only one set of unseal conditions for them, so this should not be an issue.
+        const inputs = cryptoTools.openingProofInputs({
+            signingKey, signature, heKey, original, cpk, random,
+            preimage: this.reveal_value_preimage,
+            unsealRoot: this.field_unseal_root(),
+            metadataRoot: shrinkMetadataRoot(this.metadata_root),
+            inputAdd: cryptoTools.shrinkToBits(cryptoTools.generateRandom248BitNumber(), cryptoTools.VALUE_BITS),
+        });
 
-        var encrypted_nonces = cryptoTools.generateNonces();
-        var hePubKey:cryptoTools.PubKey = cryptoTools.coordinatesToExtPointBigint(this.processor.public_he_encryption_key[0], this.processor.public_he_encryption_key[1]);
-        
-        // ----- Validate signature and Homomorphic addition to private key -----
-        const empheral_p: cryptoTools.BabyJubExtPoint[] = [];
-        for (let i = 0; i < 8; i++) {
-            var x = BigInt(processor_response.empheral_keys[i*2])
-            var y = BigInt(processor_response.empheral_keys[i*2+1])
-           
-            empheral_p.push(cryptoTools.coordinatesToExtPointBigint(x,y));
-        }
-
-        const point_p: cryptoTools.BabyJubExtPoint[] = [];
-        for (let i = 0; i < 8; i++) {
-            var x = BigInt(processor_response.cyphertexts[i*2])
-            var y = BigInt(processor_response.cyphertexts[i*2+1])
-           
-            point_p.push(cryptoTools.coordinatesToExtPointBigint(x,y));
-        }
-        /*
-              var circuitInputsHEAdd = genCircuitInputsHEAdd(babyJub, keypair.pubKey, scalarToAdd, point_p, empheral_p, 
-                pubValidationKey, privateKeyScalarPubKey, signature, commitment_preimage, random_severed_commit, unseal_condition_root)
-       
-        */
-       //Note the random number is very import to be random and not signed as part of the request.
-       //This is important as the processor knows the other part of the combined private key.
-       //It could then figure out a relation between the seal and unseal request.
-       //This does mean we can have infinite possible combinations of private keys generated
-       //However only one set of unseal conditions for them, so this should not be an issue.
-       var valueToAdd = cryptoTools.generateRandom248BitNumber();
-       //We reduce some values here to not overflow the final sum
-       valueToAdd = cryptoTools.shrinkToBits(valueToAdd, 247);
-       var metadata_root_shrinked = cryptoTools.shrinkToBits(this.metadata_root, 247);
-       var input = genCircuitInputsHEAdd(hePubKey, valueToAdd,
-            point_p,
-            empheral_p,            
-            [this.processor.public_verification_key[0], this.processor.public_verification_key[1]],
-            [BigInt(processor_response.new_public_key[0]), BigInt(processor_response.new_public_key[1])],            
-            sig,
-            this.reveal_value_preimage,
-                  
-            BigInt(processor_response.severed_commitment_random_value),
-            this.unseal_condition_root,
-            metadata_root_shrinked,
-            encrypted_nonces
-        );
         console.time("circomOpeningProof.proof");
-        await circomOpeningProof.init()
-        
-        var proof = await circomOpeningProof.generateProof({input: input.input_circom});
+        await circomOpeningProof.init();
+        const proof = await circomOpeningProof.generateProof({ input: inputs.input });
         console.timeEnd("circomOpeningProof.proof");
-        var encrypted_value = cryptoTools.HEEncrypt(valueToAdd + metadata_root_shrinked, cryptoTools.toBigIntArray(hePubKey), encrypted_nonces)
-        var encrypted_value_added = cryptoTools.HEAddAll(
-            encrypted_value.ephemeral_keys, 
-            empheral_p, 
-            encrypted_value.encrypted_messages, 
-            point_p)
-        
-        var encrypted_value_added_hash = toPaddedHex(cryptoTools.hashExtPoints(encrypted_value_added.encryptedMessages), 32);
-        var empheral_keys_hash = toPaddedHex(cryptoTools.hashExtPoints(encrypted_value_added.ephemeralKeys), 32);
-        var encrypted_message_hexes = encrypted_value_added.encryptedMessages.map(a => cryptoTools.toBigIntArray(a)).flat().map(a => toPaddedHex(a, 32));
-        var encrypted_empheral_hexes = encrypted_value_added.ephemeralKeys.map(a => cryptoTools.toBigIntArray(a)).flat().map(a => toPaddedHex(a, 32));
-        //await validatedSigHeAddCircuit.init()
-        //Here we validated that the local HE addition is the same as the one in the circuit
-        if(encrypted_value_added_hash != proof.publicSignals[4]) {
-            this.phase = ClientProcessorSealingPhase.ERROR;
-            throw new Error("Failed to verify encrypted value added hash");
+        if (!proof) {
+            this.fail("Failed to generate proof");
         }
-        if(empheral_keys_hash != proof.publicSignals[3]) {
-            this.phase = ClientProcessorSealingPhase.ERROR;
-            throw new Error("Failed to verify empheral keys hash");
+        // The proof must commit to the ciphertext we store and the key we encrypt to.
+        const signals = proof.publicSignals.map(s => BigInt(s));
+        if (signals.length !== inputs.publicSignals.length || signals.some((v, i) => v !== inputs.publicSignals[i])) {
+            this.fail("Opening proof public signals differ from the locally computed ones");
         }
-        if(!proof) {
-            this.phase = ClientProcessorSealingPhase.ERROR;
-            throw new Error("Failed to generate proof");
+        const hashes = hashTools.hashCiphertext(inputs.ciphertext);
+        if (hashes.points !== signals[4] || hashes.ephemeral !== signals[3]) {
+            this.fail("Opening proof does not commit to the combined ciphertext");
         }
-      
-        //TODO should be removed and replaced with the DTE method
-        // -------------------------------------------------------------------------------------------
-        //encrypt secret using ECC
-        // -------------------------------------------------------------------------------------------  
-        var newCombinedPublicKeyX = BigInt(proof.publicSignals[9])
-        var newCombinedPublicKeyY = BigInt(proof.publicSignals[10])
-           
+        const combinedKey = inputs.combinedKey;
+
         //OLD should be deprecated and replaced with the NihiliumClient
-        var encrypted_shamir_key = cryptoTools.encryptECCBabyJub(this.secret, cryptoTools.coordinatesToExtPointBigint(newCombinedPublicKeyX, newCombinedPublicKeyY) )
- 
-         
-        
-        
-        console.debug('Generated random AES key for shamir secret encryption');
+        const encrypted_shamir_key = cryptoTools.eciesEncryptBigInt(combinedKey, this.secret) as SingleSealStoragePackage["private_package"]["encrypted_secret"];
+        const flat = cryptoTools.ciphertextToFlat(inputs.ciphertext);
         this.phase = ClientProcessorSealingPhase.PROCESSING_INDIVIDUAL_REVEAL_CONDITIONS;
-        //TODO handle additional reveal conditions
-        
+
         return {
             private_package: {
-                constructed_public_key: [newCombinedPublicKeyX.toString(), newCombinedPublicKeyY.toString()],
-                cyphertexts:  encrypted_message_hexes.map(a => BigInt(a).toString()),//(proof.parsedSignals.outputs[0] as Curve[]).map(bigint => [bigint.x.toString(), bigint.y.toString()]).flat(),
-                empheral_keys:  encrypted_empheral_hexes.map(a => BigInt(a).toString()),//(proof.parsedSignals.outputs[1] as Curve[]).map(bigint => [bigint.x.toString(), bigint.y.toString()]).flat(),                
-                public_key_he: [this.processor.public_he_encryption_key[0].toString(), this.processor.public_he_encryption_key[1].toString()],
-                public_verification_key: [this.processor.public_verification_key[0].toString(), this.processor.public_verification_key[1].toString()],
+                constructed_public_key: [combinedKey[0].toString(), combinedKey[1].toString()],
+                cyphertexts: flat.cyphertexts,
+                empheral_keys: flat.empheral_keys,
+                public_key_he: [heKey[0].toString(), heKey[1].toString()],
+                public_verification_key: [signingKey[0].toString(), signingKey[1].toString()],
                 proof: "0x" + cryptoTools.uint8ArrayToHex(proof.proof),
                 public_signals: proof.publicSignals,
                 encrypted_secret: encrypted_shamir_key,
                 unseal_template: this.unsealConditionTemplate.export_compiled_to_json(),
                 unseal_condition_root: this.unseal_condition_root.toString(),
                 metadata_root: this.metadata_root.toString(), //This metadata root can be hashed or even encrypted to create password protection
-                reveal_value: BigInt(proof.publicSignals[0]).toString(),
+                reveal_value: signals[0].toString(),
                 unseal_collection_id: this.unsealConditionTemplate.collection_id,
                 //TODO should be moved up
                 proving_hints: this.proving_hints,
             },
             public_package: { //TODO should be different proof of the severed commitment
-                reveal_value: BigInt(proof.publicSignals[0] ).toString(),
-                proof: "", //proof_severed_commitment.proof,
-                public_signals:"",// proof_severed_commitment.publicSignals,
+                reveal_value: signals[0].toString(),
+                proof: "",
+                public_signals: "",
                 address: "", //TODO chainedproofaddress
                 circuit_id: "", //TODO chainedproofcircuit
                 data_stream_ids: this.data_streams.map(ds => ds.getAddress()),
                 data_stream_urls: this.data_streams.map(ds => ds.getUrl()),
                 processor_url: this.processor.url
             },
-            hidden_package: {
-               
-            },
+            hidden_package: {},
         }
-            
-            
     }
 
     get_phase(): ClientProcessorSealingPhase {
@@ -488,7 +279,7 @@ async request_commitment_to_processor(require_proof: boolean = false): Promise<S
     /**
      * Rehydrate a process that was serialized mid-flight so it can resume against persisted data
      * after a crash — without generating a fresh, mismatched reveal-value preimage. initialize() must
-     * be called first (it deterministically recomputes unseal_condition_root and re-imports zkeddsa);
+     * be called first (it deterministically recomputes unseal_condition_root);
      * this restores the random preimage bound to the earlier request and sets the phase.
      *
      * - phase PROCESSING_COMMITMENT (default): resume the local ZK proof against a persisted paid

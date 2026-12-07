@@ -57,7 +57,8 @@ export class LocalVMExecutor {
    * Initialize the VM - must be called before using the executor
    */
   async initialize(): Promise<void> {
-    this.common = new Common({ chain: Mainnet, hardfork: Hardfork.Cancun });
+    // Prague: the Groth16 verifiers need the EIP-2537 BLS12-381 precompiles.
+    this.common = new Common({ chain: Mainnet, hardfork: Hardfork.Prague });
     this.state = new SimpleStateManager();
     this.evm = await createEVM({ common: this.common, stateManager: this.state });
     this.caller = new Address(Buffer.from('0000000000000000000000000000000000000001', 'hex'));

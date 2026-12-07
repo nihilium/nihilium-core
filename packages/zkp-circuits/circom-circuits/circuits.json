@@ -1,20 +1,17 @@
 {
-    "opening_proof": {
-      "file": "nihilium_core",
-      "protocol": "groth16",
-      "template": "NihiliumCore",
-      "params": [31, 8]
-     
-    },
-    "opening_proof_old": {
-      "file": "validated_sig_he_add",
-      "protocol": "groth16",
-      "template": "ValidatedSigHEAdd"
-     
-    },
-    "hash_tie": {
-      "file": "HashTie",
-      "protocol": "groth16",
-      "template": "HashTie"
-    }
+  "opening_proof": {
+    "main": "circuits/main/opening_proof.circom",
+    "contract": "opening_proof",
+    "verifier_out": "../core/contracts/proofs/opening_proof.sol"
+  },
+  "hash_tie": {
+    "main": "circuits/main/hash_tie.circom",
+    "contract": "hash_tie",
+    "verifier_out": "../core/contracts/proofs/hash_tie.sol"
+  },
+  "groth16_smoke": {
+    "main": "test/groth16_smoke.circom",
+    "contract": "Groth16SmokeVerifier",
+    "verifier_out": "../core/contracts/test/Groth16SmokeVerifier.sol"
+  }
 }

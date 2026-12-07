@@ -1,12 +1,13 @@
 {
   "circuitName": "opening_proof",
+  "suiteId": 1,
+  "insecureDevSetup": false,
   "files": {
-    "verifier.sol": "QmY8gbd7jDc6eTrXjQMZZiDnf23yHhQQc5JWu6RG1bfYbN",
-    "vkey.json": "QmbrdeYSrvGMQ1bBTvSacPtEF2BfXw1EGMocs9vekhaazt",
-    "zkey.zkey": "QmPU7MjsDjaSZ4hNCRRDLLXbNWBLwVnyRhc8kPpcELbosA",
-    "wasm.wasm": "QmRZkW64aDSgRP77AUMu9uGTgY1ktBEkA7k6ZH7ab9Eikb",
-    "arkkey.arkkey": "QmNUqbJBAtCU4N7W5eZEdtJ7bN9ERnB5eSh7tHtiCwgbUw",
-    "ark_prover.wasm": "QmQYeqp82jChs95Co8XNJayuM6AoHy99PF8tgwUcK85qjo",
-    "ark_prover_mt.wasm": "QmPhQVqmCrpKoGEg6izrmkrCqJy3UUvgwH1ZN5TwD9THqv"
+    "verifier.sol": "QmbE875YtX84uuBYQfbWpr1Ny5nDcKtUM7zB2MMoLZzipA",
+    "wasm.wasm": "QmXjjy8XcHAeq6iNTB66EEa8a5YBWvFwnA8tu8pJDVVADc",
+    "arkkey.arkkey": "QmTSk7KjUkWwCpgj3qrjz1TTrPmMLXwrCV9bgkFKwWo7fn",
+    "arkvk.arkvk": "QmS8SApogEn4L8dmbQ44ncLMh1zWbxk4Y5RgD3BkLGUn6g",
+    "ark_prover.wasm": "QmQePYJPtr44MyegnyyBurGsyszoRkJ9tEQUbTkc3KJ4j6",
+    "ark_prover_mt.wasm": "QmbKAF3RpS7nQvGKzkhWQ3MQssUgBfVo7yXnHZHKpH32hU"
   }
 }

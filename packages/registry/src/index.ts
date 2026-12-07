@@ -47,25 +47,17 @@ export { StakeManager }     from "./StakeManager";
 // Contract ABIs (from Forge build artifacts)
 export { processorRegistryAbi, datastreamRegistryAbi, conditionVerifierRegistryAbi } from "./abis";
 
-// BJJ utilities — Solidity-encoding layer (challenge builders, keyId, Schnorr PoK)
-// Key derivation lives in @nihilium/zkp-circuits:
-//   deriveHEPublicKey / deriveHEKeyScalar        — HE keys (blake2b path)
-//   deriveSigningPublicKey / deriveSigningKeyScalar — Signing keys (sha512 path)
+// Key helpers: on-chain key id and the Bandersnatch proof of possession that addKey checks.
+// Key derivation lives in @nihilium/zkp-circuits (deriveKeypair(secret, "he" | "signing")).
 export {
-  babyJub,
-  generateSchnorrProof,
-  buildProcessorKeyChallenge,
-  buildDatastreamKeyChallenge,
   keyId,
-  isOnCurve,
-  isIdentity,
+  isValidKey,
+  proveKeyPossession,
   FIELD_MODULUS,
-  ORDER,
-  BASE8_X,
-  BASE8_Y,
-} from "./babyjubjub";
-
-export type { BabyJubPoint, SchnorrProof } from "./babyjubjub";
+  SUBGROUP_ORDER,
+  REGISTRY_KEY_TYPE,
+} from "./keys";
+export type { KeyPossessionProof } from "./keys";
 export { registryContracts } from "./registry_contracts";
 export type { RegistryContracts } from "./registry_contracts";
 export type {

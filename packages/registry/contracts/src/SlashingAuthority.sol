@@ -5,6 +5,7 @@ pragma experimental ABIEncoderV2;
 import "@nihilium/core/contracts/ChainedProofV2.sol";
 import "@nihilium/core/contracts/proofs/opening_proof.sol";
 import "./Interfaces.sol";
+import "@nihilium/core/contracts/lib/generated/NihiliumParams.sol";
 import "./ProcessorRegistry.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
@@ -19,11 +20,11 @@ contract SlashingAuthority is ISlashingAuthority, ReentrancyGuard {
     string private constant ACTION_PASS_SIGNAL = "pass_signal";
     string private constant ACTION_VALIDATE_DATA_ROOT = "validate_data_root";
 
-    uint256 private constant SNARK_FIELD =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    /// @dev The circuit field: unseal roots (keccak values) are reduced into it, as the processor does.
+    uint256 private constant SNARK_FIELD = NihiliumParams.FIELD_MODULUS;
 
     uint256 private constant OPENING_PUBLIC_INPUT_COUNT = 11;
-    /// @dev NihiliumCore(31,8) public outputs: publicKeyHe_validated at indices 7, 8 (not TS layout 37/38).
+    /// @dev NihiliumCore(31,8) public outputs: publicKeyHe_validated at indices 7, 8.
     uint256 private constant OPENING_HE_KEY_X_INDEX = 7;
     uint256 private constant OPENING_HE_KEY_Y_INDEX = 8;
     uint256 private constant OPENING_UNSEAL_ROOT_INDEX = 1;

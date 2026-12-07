@@ -2,21 +2,23 @@
 src     = "contracts/src"
 test    = "test"
 out     = "out"
+# Tests call target/release/nihilium-cli (the Rust reference) through ffi for proofs of possession.
 ffi     = true
 fs_permissions = [
   { access = "read-write", path = "./cache_forge" },
+  { access = "read", path = "../../params" },
 ]
-# Avoid flaky FFI file races when tests share cache_forge/ (each test uses a unique filename too).
 threads = 1
 # npm workspaces hoist packages to the workspace root
-libs    = ["/home/olaf/git/nihilium-core/node_modules", "node_modules", "lib"]
+libs    = ["../../node_modules", "node_modules", "lib"]
 cache   = true
 cache_path = "cache_forge"
-evm_version = "cancun"
+# Prague: the opening-proof verifiers use the EIP-2537 BLS12-381 precompiles (also the forge test EVM).
+solc_version = "0.8.30"
+evm_version = "prague"
 remappings = [
     "@openzeppelin/=../../node_modules/@openzeppelin/",
-    "poseidon2-evm/=../../node_modules/poseidon2-evm/",
-    "@nihilium/core/=../../node_modules/@nihilium/core/",
+    "@nihilium/core/=../core/",
 ]
 
 optimizer         = true

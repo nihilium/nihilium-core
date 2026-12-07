@@ -1,3 +1,4 @@
+import { cryptoTools } from "@nihilium/zkp-circuits";
 import { ethers, keccak256, Signer } from "ethers";
 import { ChainedProofWrapperV2 } from "../contract_wrappers/ChainedProofWrapperV2";
 import { toPaddedHex } from "../utils";
@@ -388,8 +389,8 @@ static async calculateUnsealRoot(unseal_proof_actions: UnsealProofAction[]): Pro
         
     }
 
-    console.log("Final root: ", toPaddedHex(BigInt(proof_state.current_hash) % 21888242871839275222246405745257275088548364400416034343698204186575808495617n))
-    return toPaddedHex(BigInt(proof_state.current_hash) % 21888242871839275222246405745257275088548364400416034343698204186575808495617n);
+    console.log("Final root: ", toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS))
+    return toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS);
 }
 
 

@@ -92,7 +92,7 @@ export async function getAllKeys(cfg: ProcessorConfig): Promise<KeyRecord[]> {
 // live `/identity` view so the CLI can flag any mismatch.
 // ---------------------------------------------------------------------------
 
-/** A single Baby Jubjub key advertised by a processor's `/identity` endpoint. */
+/** A single Bandersnatch key advertised by a processor's `/identity` endpoint. */
 export interface IdentityKey {
   keyType: KeyType;
   keyX:    bigint;

@@ -41,11 +41,11 @@ All configuration is via environment variables, loaded from `.env` in the curren
 
 | Variable | Required | Description |
 |---|---|---|
-| `RPC_URL` | yes | JSON-RPC endpoint (e.g. Avalanche Fuji testnet) |
-| `CHAIN_ID` | no | Chain ID, defaults to `43113` (Fuji) |
+| `RPC_URL` | yes | JSON-RPC endpoint (e.g. Arbitrum Sepolia) |
+| `CHAIN_ID` | no | Chain ID, defaults to `421614` (Arbitrum Sepolia) |
 | `PROCESSOR_PRIVATE_KEY` | processor cmds | Ethereum private key for transaction signing |
-| `PROCESSOR_HE_PRIVATE_KEYS` | processor cmds | Baby Jubjub HE private key(s), comma-separated |
-| `PROCESSOR_SIGNING_PRIVATE_KEYS` | processor cmds | Baby Jubjub signing private key(s), comma-separated |
+| `PROCESSOR_HE_PRIVATE_KEYS` | processor cmds | HE key secret(s) (0x-hex, ≥16 bytes), comma-separated |
+| `PROCESSOR_SIGNING_PRIVATE_KEYS` | processor cmds | Signing key secret(s) (0x-hex, ≥16 bytes), comma-separated |
 | `PROCESSOR_REGISTRY_ADDRESS` | processor cmds | Deployed `ProcessorRegistry` contract address |
 | `PROCESSOR_NAME` | optional | Human-readable name shown in the registry |
 | `PROCESSOR_DESCRIPTION` | optional | |
@@ -53,7 +53,7 @@ All configuration is via environment variables, loaded from `.env` in the curren
 | `PROCESSOR_TOR` | optional | Tor `.onion` endpoint |
 | `PROCESSOR_GRACE_PERIOD_SECONDS` | optional | Seconds between signal and withdraw, default `86400` (1 day) |
 | `DATASTREAM_PRIVATE_KEY` | datastream cmds | |
-| `DATASTREAM_SIGNING_PRIVATE_KEYS` | datastream cmds | Baby Jubjub signing key(s), comma-separated |
+| `DATASTREAM_SIGNING_PRIVATE_KEYS` | datastream cmds | Signing key secret(s) (0x-hex, ≥16 bytes), comma-separated |
 | `DATASTREAM_REGISTRY_ADDRESS` | datastream cmds | Deployed `DatastreamRegistry` contract address |
 | `DATASTREAM_CONTRACT_ADDRESS` | datastream register | Your deployed `IDataStream` contract |
 | `DATASTREAM_NAME` | optional | |
@@ -123,7 +123,7 @@ processor keys derive
     Prints x and y in decimal form, and keyId in 0x-prefixed hex.
 
 processor keys generate [--count N] [--out <file>]
-    Generate new 248-bit Baby Jubjub HE (ECElGamal) private key(s).
+    Generate new HE key secret(s) (32 random bytes; the Bandersnatch ElGamal key is derived from it).
     Only the public x, y and keyId are printed — the private key is copied
     straight to your system clipboard so it never reaches the terminal,
     scrollback or shell history. Paste it into PROCESSOR_HE_PRIVATE_KEYS

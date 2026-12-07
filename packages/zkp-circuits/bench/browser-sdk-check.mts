@@ -1,15 +1,14 @@
 /**
  * Checks the SDK's arkworks path in a real browser: WrappedCircomCircuit.fromIPFS + backend
- * 'arkworks', with every artifact (circuit wasm, zkey, arkworks key, prover wasm) fetched from an
+ * 'arkworks', with every artifact (circuit wasm, .arkkey, .arkvk, prover wasm) fetched from an
  * IPFS-style gateway on a DIFFERENT origin that, like Pinata, only sends
  * `Access-Control-Allow-Origin: *`. Runs the page twice:
- *   - cross-origin isolated (COOP/COEP): expects multi-thread + the compressed arkworks key
- *   - not isolated:                      expects single-thread + the zkey
- * and reports which files each run downloaded, init/prove times and whether proofs verify.
+ *   - cross-origin isolated (COOP/COEP): expects the multi-thread prover wasm
+ *   - not isolated:                      expects the single-thread prover wasm
+ * Both load the same .arkkey. Reports which files each run downloaded, init/prove times and whether proofs verify.
  *
  * Run: node bench/browser-sdk-check.mts   (cwd: packages/zkp-circuits)
- * Prereq: npm run build in packages/groth16-ark; bench/gen-fixtures.ts; arkkeys in the build dirs
- *         (node scripts/upload_to_pinata.js <circuit> --dry-run creates them)
+ * Prereq: npm run build in packages/groth16-ark; scripts/build_circuit.sh <circuit>; bench/gen-fixtures.ts
  */
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
@@ -34,18 +33,16 @@ for (const c of CIRCUITS) {
     const dir = path.join(pkgRoot, "circom-circuits", "build", c);
     Object.assign(blobs, {
         [`${c}-wasm`]: path.join(dir, `${c}_js`, `${c}.wasm`),
-        [`${c}-zkey`]: path.join(dir, "groth16_pkey.zkey"),
-        [`${c}-vkey`]: path.join(dir, "groth16_vkey.json"),
-        [`${c}-arkkey`]: path.join(dir, "groth16_pkey.arkkey"),
+        [`${c}-arkkey`]: path.join(dir, `${c}.arkkey`),
+        [`${c}-arkvk`]: path.join(dir, `${c}.arkvk`),
     });
     refs[c] = {
         "verifier.sol": `${c}-verifier`,
-        "vkey.json": `${c}-vkey`,
-        "zkey.zkey": `${c}-zkey`,
         "wasm.wasm": `${c}-wasm`,
+        "arkkey.arkkey": `${c}-arkkey`,
+        "arkvk.arkvk": `${c}-arkvk`,
         "ark_prover.wasm": "ark-prover",
         "ark_prover_mt.wasm": "ark-prover-mt",
-        "arkkey.arkkey": `${c}-arkkey`,
     };
 }
 for (const f of Object.values(blobs)) if (!fs.existsSync(f)) throw new Error(`missing ${f}`);
@@ -114,16 +111,15 @@ for (const isolated of [true, false]) {
     const expected = isolated ? "multi-thread" : "single-thread";
     console.log(`\n${isolated ? "cross-origin isolated page" : "plain page (no COOP/COEP)"}: crossOriginIsolated=${r.crossOriginIsolated}, hardwareConcurrency=${r.threads}`);
     for (const [c, x] of Object.entries<any>(r.results)) {
-        const good = x.ok && x.threading === expected && x.proofBytes === 256;
+        const good = x.ok && x.threading === expected && x.proofBytes === 512;
         failed ||= !good;
         console.log(`  ${good ? "PASS" : "FAIL"}  ${c.padEnd(14)} ${x.threading.padEnd(13)} init ${x.initMs.toFixed(0).padStart(5)} ms  prove ${x.proveMs.toFixed(0).padStart(5)} ms  verifies: ${x.ok}`);
     }
     console.log(`  fetched from gateway: ${r.requested.join(", ")}`);
-    const wantKey = isolated ? "-arkkey" : "-zkey", avoidKey = isolated ? "-zkey" : "-arkkey";
-    const keysOk = CIRCUITS.every(c => r.requested.includes(c + wantKey) && !r.requested.includes(c + avoidKey))
+    const keysOk = CIRCUITS.every(c => r.requested.includes(`${c}-arkkey`) && r.requested.includes(`${c}-arkvk`))
         && r.requested.includes(isolated ? "ark-prover-mt" : "ark-prover") && !r.requested.includes(isolated ? "ark-prover" : "ark-prover-mt");
     failed ||= !keysOk;
-    console.log(`  ${keysOk ? "PASS" : "FAIL"}  downloaded only the ${isolated ? "multi-thread wasm + arkkey" : "single-thread wasm + zkey"}`);
+    console.log(`  ${keysOk ? "PASS" : "FAIL"}  downloaded only the ${isolated ? "multi-thread" : "single-thread"} prover wasm`);
 }
 gateway.close();
 process.exit(failed ? 1 : 0);

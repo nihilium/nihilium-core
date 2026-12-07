@@ -11,7 +11,24 @@ import { hashEmailAddress } from "../src/scenarios/zkemail/email_hash";
 // zk-email-full.json, the email hash it feeds that collection, and the hints it puts on the seal.
 describe("ZKEmailSealingClient wiring", () => {
 
-    const NETWORK = nhsdk.NETWORK_IDS.SEPOLIA;
+    // Wiring only, so no real deployment is needed: the CUSTOM network gets a placeholder address for every
+    // contract the template can reference, including the externally deployed ZKEmail verifiers.
+    const NETWORK = nhsdk.NETWORK_IDS.CUSTOM;
+    const CONTRACTS = [
+        "TopLevelMerkleProof", "MerkleTreeProof", "KeccakTreeEntry", "GreaterOrEqualThen", "SmallerThan",
+        "TimeDelayProof", "VerifyEDDSA", "VerifyECDSA", "AdditionProof", "ManualChoice", "ValueInjection",
+        "Poseidon2Verifier", "opening_proof", "hash_tie", "ChainedProofV2", "EmpheralDualMerkleTreeKeccak",
+        "ZKEmailProof", "zk_email_proof_1024", "zk_email_proof_2048", "zk_email_registry",
+    ];
+    let saved: any;
+    before(() => {
+        saved = (nhsdk.deployedProtocolContracts as any)[NETWORK];
+        (nhsdk.deployedProtocolContracts as any)[NETWORK] = Object.fromEntries(
+            CONTRACTS.map((name, i) => [name, { address: "0x" + (i + 1).toString(16).padStart(40, "0") }]));
+    });
+    after(() => {
+        (nhsdk.deployedProtocolContracts as any)[NETWORK] = saved;
+    });
 
     describe("hashEmailAddress", () => {
         it("is deterministic and returns a padded field element", () => {
@@ -104,7 +121,7 @@ describe("ZKEmailSealingClient wiring", () => {
         });
 
         it("puts the email and the vault-encrypted value on the seal", () => {
-            const blob = { alg: "ECIES-BJJ-AES256GCM", R: { x: "0x1", y: "0x2" }, iv: "0x3", ciphertext: "0x4" };
+            const blob = { alg: "ECIES-BANDERSNATCH-HKDF256-AES256GCM", R: { x: "0x1", y: "0x2" }, iv: "0x3", ct: "0x4" };
             expect(TestSealing.build("user@example.com", blob).sharedHints())
                 .to.deep.equal({ email: "user@example.com", encrypted_value: blob, email_service_url: undefined });
         });

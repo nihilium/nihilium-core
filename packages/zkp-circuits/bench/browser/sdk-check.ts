@@ -1,5 +1,5 @@
 // In-browser half of bench/browser-sdk-check.mts: the real SDK path (WrappedCircomCircuit.fromIPFS
-// with backend 'arkworks') against a cross-origin IPFS gateway.
+// on the arkworks backend) against a cross-origin IPFS gateway.
 import { WrappedCircomCircuit } from "../../src/circom-wrapper";
 
 declare const __SDK_CHECK__: { gateway: string; refs: Record<string, any>; inputs: Record<string, string> };
@@ -18,7 +18,7 @@ async function run() {
         t = performance.now();
         const r = await circuit.generateProof({ input });
         const proveMs = performance.now() - t;
-        const ok = await circuit.verifyProof({ proof: r.rawProof, publicSignals: r.publicSignals });
+        const ok = await circuit.verifyProof(r);
         results[name] = { threading: circuit.getArkThreading(), initMs, proveMs, ok, proofBytes: r.proof.length };
     }
     mark("done", { crossOriginIsolated: (globalThis as any).crossOriginIsolated === true, threads: navigator.hardwareConcurrency, results });

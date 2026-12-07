@@ -3,8 +3,8 @@
   "private": true,
   "version": "1.0.1",
   "workspaces": [
-    "./packages/dlog-solver-rs",
     "./packages/groth16-ark",
+    "./packages/crypto-rs",
     "./packages/zkp-circuits",
     "./packages/core",
     "./packages/client-sdk",
@@ -16,8 +16,7 @@
     "./apps/test-ui"
   ],
   "overrides": {
-    "@swc/core": "1.12.14",
-    "circomlibjs": "^0.1.7"
+    "@swc/core": "1.12.14"
   },
   "scripts": {
     "build": "npm run build --workspaces",
@@ -26,6 +25,8 @@
     "build-registry": "npm run build -w @nihilium/zkp-circuits && npm run build -w @nihilium/core && npm run build -w @nihilium/registry",
     "test": "npm run test --workspaces --if-present",
     "license-check": "node scripts/check-licenses.mjs",
+    "check:generated": "cargo run -q -p nihilium-codegen -- --check && cargo run -q --release -p nihilium-crypto --bin nihilium-cli -- vectors --check",
+    "check:legacy-crypto": "node scripts/check-legacy-crypto.mjs",
     "clean": "npm run clean --workspaces --if-present",
     "dev": "npm run dev --workspaces --if-present",
     "publish-lib": "npm run build-lib && npm run license-check && npm run release -w @nihilium/groth16-ark && npm publish -w @nihilium/client-sdk --access public",
