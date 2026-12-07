@@ -51,6 +51,47 @@ describe("EVMDataStreamDualMerkleNonZK proofs of earlier rounds", () => {
     });
 
     /**
+     * The unseal chain proves a round in two steps: TopLevelMerkleProof walks globalProof up to a value-tree
+     * root, and that root is passed as the leaf of a MerkleTreeProof over the dual tree. The dual leaf of a
+     * round is the value-tree root recorded when the round was anchored, so globalProof has to be the path in
+     * the tree as it was then. It was taken from the current tree instead, so a round stayed provable only
+     * while it was the latest: once another round was anchored, the processor rejected a valid opening at
+     * the dual-tree step ("Panic due to ASSERT_FALSE(1)").
+     */
+    it("chains an earlier round's value-tree root into its dual-tree proof", async function () {
+        this.timeout(120000);
+        const signers = await ethers.getSigners();
+        const address = await (await (await ethers.getContractFactory("EmpheralDualMerkleTreeKeccak")).deploy(signers[0], 24)).getAddress();
+        const { stream } = await newStream("chain", address);
+        const topLevel = await (await ethers.getContractFactory("TopLevelMerkleProof")).deploy();
+        const merkle = await (await ethers.getContractFactory("MerkleTreeProof")).deploy();
+        const dualTree = await ethers.getContractAt("EmpheralDualMerkleTreeKeccak", address);
+        const pathBytes = (els: any[]) => ethers.concat(els.map((e) => toPaddedHex(BigInt(e.toString()))));
+
+        const values = [toPaddedHex(3001n), toPaddedHex(3002n), toPaddedHex(3003n)];
+        for (const value of values) {
+            await stream.postData([value]);
+            await anchorAll(stream);
+        }
+
+        // Rounds 0 and 1 are no longer the latest; round 2 is.
+        for (const value of values) {
+            const p = await stream.getProof(value);
+            const valueRoot = toPaddedHex(BigInt(p.globalProof.pathRoot.toString()));
+            expect(valueRoot).to.equal(p.dualLeafValue);
+            expect(await topLevel.verify(pathBytes(p.globalProof.pathElements), [
+                valueRoot, toPaddedHex(BigInt(p.timestamp)), toPaddedHex(BigInt(p.localProof.pathRoot.toString())),
+                toPaddedHex(BigInt(p.globalIndex)), toPaddedHex(BigInt(p.blockHash)),
+            ])).to.equal(true);
+            const dualRoot = toPaddedHex(BigInt(p.dualProof.pathRoot.toString()));
+            expect(await merkle.verify(pathBytes(p.dualProof.pathElements), [
+                dualRoot, valueRoot, toPaddedHex(BigInt(p.globalIndex)),
+            ])).to.equal(true);
+            expect(await dualTree.isKnownDualRoot(dualRoot)).to.equal(true);
+        }
+    });
+
+    /**
      * A postData that was mid-write when the publishing tick closed the tree appended its leaf to the
      * closed tree's file after that file had been read for the insert. The round was anchored without the
      * leaf while the file kept it, so no value of that round could be proven.

@@ -182,3 +182,4 @@ packages/zkp-circuits/circom-circuits/build/**
 !packages/zkp-circuits/circom-circuits/build/*/*.sol
 packages/zkp-circuits/circom-circuits/build/groth16_smoke/
 packages/zkp-circuits/circom-circuits/build/test/
+tmp

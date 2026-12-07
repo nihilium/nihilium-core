@@ -42,7 +42,7 @@
     "build:lib": "tsc && vite build",
     "build:contracts": "hardhat clean && hardhat compile",
     "clean": "rm -rf dist",
-    "test": "hardhat clean && hardhat compile --quiet && TS_NODE_PROJECT=./test/tsconfig.json ts-mocha --timeout 5000000 --no-config --require mocha-suppress-logs ./test/full.test.ts ./test/sealing_client.test.ts ./test/vault_crypto.test.ts ./test/chained_proofs.test.ts ./test/chained_proof_v2_fallback.test.ts ./test/bound_inputs.test.ts ./test/legacy_crypto_guard.test.ts --exit",
+    "test": "hardhat clean && hardhat compile --quiet && TS_NODE_PROJECT=./test/tsconfig.json ts-mocha --timeout 5000000 --no-config --require mocha-suppress-logs ./test/full.test.ts ./test/sealing_client.test.ts ./test/vault_crypto.test.ts ./test/chained_proofs.test.ts ./test/chained_proof_v2_fallback.test.ts ./test/datastream_proof_rounds.test.ts ./test/bound_inputs.test.ts ./test/legacy_crypto_guard.test.ts --exit",
     "start-anvil": "anvil --state ./anvil-state.json --mnemonic \"test test test test test test test test test test test junk\"",
     "deploy-static-ganache": "DEPLOY_NETWORK=ganache PRIVATE_KEY=0x00c02c2c80ec46a6cbc5ccce6b0ce9e293c46a568cd2ffdfb69315efd7dafa36 npx hardhat run scripts/deploy_static.ts",
     "deploy-static-anvil": "DEPLOY_NETWORK=anvil PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 npx hardhat run scripts/deploy_static.ts",

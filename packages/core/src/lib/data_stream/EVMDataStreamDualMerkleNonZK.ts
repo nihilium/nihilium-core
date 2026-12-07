@@ -1,5 +1,5 @@
 import { HexString } from "../../types/protocol/common";
-import { MerkleTree } from 'fixed-merkle-tree'
+import { MerkleTree, ProofPath, Element } from 'fixed-merkle-tree'
 import { IDualDataStream, DualProofResult, DualLatestGlobalLeafProofResult } from "./types";
 import { toPaddedHex, keccakTreeHasher, createKeccakMerkelTree, signDataInsertRequestJWT, ZERO_KECCAK } from "../utils";
 
@@ -422,11 +422,20 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
         const timestamp: string = entry.timestamp.toString()
         const blockHash: string = entry.blockHash
 
-        const globalProof = this.globalValueTree.proof(
-            keccakTreeHasher(BigInt(localTree.root), keccakTreeHasher(BigInt(timestamp), BigInt(blockHash)))
-        )
+        const globalLeaf = keccakTreeHasher(BigInt(localTree.root), keccakTreeHasher(BigInt(timestamp), BigInt(blockHash)))
+        // The dual leaf of a round is the value-tree root recorded when that round was anchored, and the
+        // unseal chain feeds the root of globalProof into the dual-tree proof as its leaf. So globalProof must
+        // be the path in the value tree *as it was then*, not in today's tree: proving against the current
+        // tree only works while the round is still the latest one, and fails as soon as any later round is
+        // anchored (the processor then rejects a valid opening at the dual-tree MerkleTreeProof).
+        const globalProof = historicProof(this.globalValueTree.proof(globalLeaf), this.globalValueTree.zeros, globalLeaf)
 
         const dualLeafValue = this.globalDualTree.elements[globalIndex]
+        if (BigInt(globalProof.pathRoot.toString()) !== BigInt(dualLeafValue.toString())) {
+            throw new Error(`Inconsistent datastream state: the value-tree root at round ${globalIndex} is ` +
+                `${toPaddedHex(BigInt(globalProof.pathRoot.toString()))} but its dual leaf is ` +
+                `${toPaddedHex(BigInt(dualLeafValue.toString()))}`)
+        }
         const dualProof = this.globalDualTree.proof(dualLeafValue)
 
         return {
@@ -440,4 +449,20 @@ export class EVMDataStreamDualMerkleNonZK implements IDualDataStream {
             dualLeafValue: toPaddedHex(BigInt(dualLeafValue.toString())),
         }
     }
+}
+
+/**
+ * Turn a leaf's path in the current tree into its path in the tree as it was when that leaf was the last
+ * one inserted (an append-only tree truncated after the leaf). Left siblings precede the leaf and are
+ * unchanged; every right sibling lies after it, so in the truncated tree it is the empty subtree of its
+ * level. The root is recomputed from the leaf.
+ */
+export function historicProof(current: ProofPath, zeros: Element[], leaf: Element): ProofPath {
+    const pathElements = current.pathElements.map((element, level) =>
+        current.pathIndices[level] === 1 ? element : zeros[level])
+    let node: any = leaf
+    pathElements.forEach((sibling, level) => {
+        node = current.pathIndices[level] === 1 ? keccakTreeHasher(sibling, node) : keccakTreeHasher(node, sibling)
+    })
+    return { ...current, pathElements, pathRoot: node }
 }
