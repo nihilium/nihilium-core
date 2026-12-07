@@ -60,6 +60,14 @@ export default defineConfig({
         replacement: src('../core/src/index.browser.ts'),
       },
       { find: '@nihilium/zkp-circuits', replacement: src('../zkp-circuits/src/index.ts') },
+      {
+        // The inline entry (wasm embedded as base64, initialised synchronously), as in the browser
+        // build. crypto-rs's `node` condition points at wasm-pack's nodejs glue, which reads
+        // `${__dirname}/nihilium_crypto_bg.wasm` at load time: once bundled into this ESM output,
+        // `__dirname` does not exist and the SDK cannot even be imported.
+        find: /^@nihilium\/crypto-rs$/,
+        replacement: src('../crypto-rs/pkg-web/inline.js'),
+      },
     ],
   },
   build: {

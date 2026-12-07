@@ -149,6 +149,22 @@ export class ChainedProofWrapperV2 {
     }
   }
 
+  /**
+   * Every dryrun_* function returns one bytes32 (the state hash). The local VM hands back an ABI-decoded
+   * result object (hash at [0]); a network staticCall hands back the hash string itself. Normalise to the
+   * string so callers never index into it: `"0xa9…"[0]` is "0", which is how a valid ZKEmail step (whose
+   * verifier always falls back to the network, since the VM holds neither the DKIM registry nor the RSA
+   * verifiers) was reported as a hash mismatch against "0".
+   */
+  private async executeHashCall(functionName: string, args: any[], forceRemote: boolean = false): Promise<string> {
+    const result = await this.executeStaticCall(functionName, args, forceRemote);
+    const hash = typeof result === "string" ? result : result?.[0];
+    if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) {
+      throw new Error(`${functionName}: expected a bytes32 state hash, got ${String(hash)}`);
+    }
+    return hash;
+  }
+
   private async executeStaticCall(functionName: string, args: any[], forceRemote: boolean = false): Promise<any> {
     if (this.useLocalVM && this.localExecutor && !forceRemote) {
       try {
@@ -183,8 +199,8 @@ export class ChainedProofWrapperV2 {
       await this.loadVerifierContract(verifier, genericVerifierAbi);
     }
 
-    const result = await this.executeStaticCall("dryrun_prepare_next_proof", [sanitizeStateForABI(state), verifier, verifierMustBeTrue, publicInputs, proof]);
-    return result as string;
+    const result = await this.executeHashCall("dryrun_prepare_next_proof", [sanitizeStateForABI(state), verifier, verifierMustBeTrue, publicInputs, proof]);
+    return result;
   }
 
   async dryrunValidateDataRoot(
@@ -192,12 +208,12 @@ export class ChainedProofWrapperV2 {
     datastream: string,
     outputSignalIndex: number,
   ): Promise<string> {
-    const result = await this.executeStaticCall("dryrun_validate_data_root", [
+    const result = await this.executeHashCall("dryrun_validate_data_root", [
       sanitizeStateForABI(state),
       datastream,
       outputSignalIndex, 
     ], true); //Force remote call as the data streams is filled by another service
-    return result as string;
+    return result;
   }
 
  
@@ -206,8 +222,8 @@ export class ChainedProofWrapperV2 {
     value: bigint,
     public_input_index: number
   ): Promise<string> {
-    const result = await this.executeStaticCall("dryrun_chain_static_input", [sanitizeStateForABI(state), toPaddedHex(value, 32), public_input_index]);
-    return result as string;
+    const result = await this.executeHashCall("dryrun_chain_static_input", [sanitizeStateForABI(state), toPaddedHex(value, 32), public_input_index]);
+    return result;
   }
 
  
@@ -218,12 +234,12 @@ export class ChainedProofWrapperV2 {
     output_signal_indexes: number[],
     dryrunMode: boolean = false
   ): Promise<string> {
-    const result = await this.executeStaticCall("dryrun_chain_pass_signal", [
+    const result = await this.executeHashCall("dryrun_chain_pass_signal", [
       sanitizeStateForABI(state),
       public_input_indexes,
       output_signal_indexes
     ]);
-    return result as string;
+    return result;
   }
 
   async dryrunChainProofVerify(
@@ -249,8 +265,8 @@ export class ChainedProofWrapperV2 {
       await this.loadVerifierContract(state.proof_verifier, genericVerifierAbi);
     }
 
-    const result = await this.executeStaticCall("dryrun_chain_proof_verify", [sanitizeStateForABI(state), mask, ignoreProof]);
-    return result as string;
+    const result = await this.executeHashCall("dryrun_chain_proof_verify", [sanitizeStateForABI(state), mask, ignoreProof]);
+    return result;
   }
 
 

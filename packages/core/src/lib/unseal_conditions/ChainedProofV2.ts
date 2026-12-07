@@ -75,8 +75,8 @@ export class ChainedProofV2 {
         const localHash = ChainedProofV2.hashState(localResult);
         if (this.chainedProofWrapper) {
             const solidityHash = await this.chainedProofWrapper.dryrunPrepareNextProof(state, verifier_address, verifierMustBeTrue, publicInputs.map(input => ethers.zeroPadValue(input, 32)), proof);
-            if (localHash !== solidityHash[0]) {
-                throw new Error(`solidity_dryrun_prepare_next_proof hash mismatch: local=${localHash} solidity=${solidityHash[0]}`);
+            if (localHash !== solidityHash) {
+                throw new Error(`solidity_dryrun_prepare_next_proof hash mismatch: local=${localHash} solidity=${solidityHash}`);
             }
             return localResult;
         }else{
@@ -108,7 +108,7 @@ export class ChainedProofV2 {
         if (this.chainedProofWrapper) {
             const solidityHash = await this.chainedProofWrapper.dryrunValidateDataRoot(state, datastream, output_signal_index);
             if (localHash !== solidityHash) {
-                throw new Error(`solidity_dryrun_validate_data_root hash mismatch: local=${localHash} solidity=${solidityHash[0]}`);
+                throw new Error(`solidity_dryrun_validate_data_root hash mismatch: local=${localHash} solidity=${solidityHash}`);
             }
             return localResult;
         }else{
@@ -147,8 +147,8 @@ export class ChainedProofV2 {
         const localHash = ChainedProofV2.hashState(localResult);
         if (this.chainedProofWrapper) {
             const solidityHash = await this.chainedProofWrapper.dryrunChainStaticInput(state, value, public_input_index);
-            if (localHash !== solidityHash[0]) {
-                throw new Error(`solidity_dryrun_chain_static_input hash mismatch: local=${localHash} solidity=${solidityHash[0]}`);
+            if (localHash !== solidityHash) {
+                throw new Error(`solidity_dryrun_chain_static_input hash mismatch: local=${localHash} solidity=${solidityHash}`);
             }
             return localResult;
         }else{
@@ -186,8 +186,8 @@ export class ChainedProofV2 {
         const localHash = ChainedProofV2.hashState(localResult);
         if (this.chainedProofWrapper) {
             const solidityHash = await this.chainedProofWrapper.dryrunChainPassSignal(state, public_input_indexes, output_signal_indexes, dryrun_mode);
-            if (localHash !== solidityHash[0]) {
-                throw new Error(`solidity_dryrun_chain_pass_signal hash mismatch: local=${localHash} solidity=${solidityHash[0]}`);
+            if (localHash !== solidityHash) {
+                throw new Error(`solidity_dryrun_chain_pass_signal hash mismatch: local=${localHash} solidity=${solidityHash}`);
             }
             return localResult;
         }else{
@@ -230,8 +230,8 @@ export class ChainedProofV2 {
         const localHash = ChainedProofV2.hashState(localResult);
         if (this.chainedProofWrapper) {
             const solidityHash = await this.chainedProofWrapper.dryrunChainProofVerify(state, toPaddedHex(output_removal_mask, 32), ignore_proof);
-            if (localHash !== solidityHash[0]) {
-                throw new Error(`solidity_dryrun_chain_proof_verify hash mismatch: local=${localHash} solidity=${solidityHash[0]}`);
+            if (localHash !== solidityHash) {
+                throw new Error(`solidity_dryrun_chain_proof_verify hash mismatch: local=${localHash} solidity=${solidityHash}`);
             }
             return localResult;
         }else{

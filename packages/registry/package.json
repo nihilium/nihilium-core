@@ -31,7 +31,7 @@
     "test:clients": "forge build && ts-node --project test/tsconfig.json test/clients.anvil.ts"
   },
   "dependencies": {
-    "@nihilium/zkp-circuits": "*",
+    "@nihilium/zkp-circuits": "^2.0.0",
     "@openzeppelin/contracts": "^5.2.0",
     "dotenv": "^16.4.7",
     "ethers": "^6.14.0"

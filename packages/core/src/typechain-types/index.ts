@@ -90,6 +90,10 @@ export type { IZKPassportRootVerifier } from "./contracts/proofs/ZKPassportProof
 export { IZKPassportRootVerifier__factory } from "./factories/contracts/proofs/ZKPassportProof.sol/IZKPassportRootVerifier__factory";
 export type { ZKPassportProof } from "./contracts/proofs/ZKPassportProof.sol/ZKPassportProof";
 export { ZKPassportProof__factory } from "./factories/contracts/proofs/ZKPassportProof.sol/ZKPassportProof__factory";
+export type { ForwardingVerifier } from "./contracts/test/ForwardingVerifier.sol/ForwardingVerifier";
+export { ForwardingVerifier__factory } from "./factories/contracts/test/ForwardingVerifier.sol/ForwardingVerifier__factory";
+export type { TestVerifyAlwaysFalse } from "./contracts/test/ForwardingVerifier.sol/TestVerifyAlwaysFalse";
+export { TestVerifyAlwaysFalse__factory } from "./factories/contracts/test/ForwardingVerifier.sol/TestVerifyAlwaysFalse__factory";
 export type { Groth16SmokeVerifier } from "./contracts/test/Groth16SmokeVerifier";
 export { Groth16SmokeVerifier__factory } from "./factories/contracts/test/Groth16SmokeVerifier__factory";
 export type { Poseidon2Harness } from "./contracts/test/Poseidon2Harness";

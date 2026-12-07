@@ -190,6 +190,14 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.ZKPassportProof__factory>;
     getContractFactory(
+      name: "ForwardingVerifier",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.ForwardingVerifier__factory>;
+    getContractFactory(
+      name: "TestVerifyAlwaysFalse",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.TestVerifyAlwaysFalse__factory>;
+    getContractFactory(
       name: "Groth16SmokeVerifier",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.Groth16SmokeVerifier__factory>;
@@ -419,6 +427,16 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.ZKPassportProof>;
     getContractAt(
+      name: "ForwardingVerifier",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.ForwardingVerifier>;
+    getContractAt(
+      name: "TestVerifyAlwaysFalse",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.TestVerifyAlwaysFalse>;
+    getContractAt(
       name: "Groth16SmokeVerifier",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
@@ -606,6 +624,14 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.ZKPassportProof>;
     deployContract(
+      name: "ForwardingVerifier",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.ForwardingVerifier>;
+    deployContract(
+      name: "TestVerifyAlwaysFalse",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.TestVerifyAlwaysFalse>;
+    deployContract(
       name: "Groth16SmokeVerifier",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Groth16SmokeVerifier>;
@@ -834,6 +860,16 @@ declare module "hardhat/types/runtime" {
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.ZKPassportProof>;
+    deployContract(
+      name: "ForwardingVerifier",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.ForwardingVerifier>;
+    deployContract(
+      name: "TestVerifyAlwaysFalse",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.TestVerifyAlwaysFalse>;
     deployContract(
       name: "Groth16SmokeVerifier",
       args: any[],
