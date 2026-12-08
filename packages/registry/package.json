@@ -1,6 +1,6 @@
 {
   "name": "@nihilium/registry",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "On-chain registries for Nihilium protocol processors, datastreams and condition verifiers",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -31,7 +31,7 @@
     "test:clients": "forge build && ts-node --project test/tsconfig.json test/clients.anvil.ts"
   },
   "dependencies": {
-    "@nihilium/zkp-circuits": "^2.0.0",
+    "@nihilium/zkp-circuits": "^2.0.1",
     "@openzeppelin/contracts": "^5.2.0",
     "dotenv": "^16.4.7",
     "ethers": "^6.14.0"
