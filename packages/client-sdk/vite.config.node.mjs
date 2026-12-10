@@ -19,10 +19,9 @@ const src = (p) => fileURLToPath(new URL(p, import.meta.url));
  * Rollup emits ESM `import` syntax for externals, so Node has to infer named exports across a CJS
  * boundary with cjs-module-lexer. For these it infers wrongly:
  *
- *   - crypto-js, fixed-merkle-tree and poseidon-lite (the ZKEmail email hash) are CJS-only; a
- *     `fixed-merkle-tree` import came back as a non-constructor ("X0 is not a constructor").
+ *   - crypto-js and fixed-merkle-tree are CJS-only; a `fixed-merkle-tree` import came back as a non-constructor ("X0 is not a constructor").
  *
- * Bundling hands the interop to Vite's commonjs plugin, which gets it right. All three are pure
+ * Bundling hands the interop to Vite's commonjs plugin, which gets it right. Both are pure
  * computation with no runtime environment behaviour, so nothing is lost.
  *
  * Determined empirically by importing every external under plain `node`; `npm run deps:node`
@@ -31,7 +30,6 @@ const src = (p) => fileURLToPath(new URL(p, import.meta.url));
 const INLINE = [
     'crypto-js',
     'fixed-merkle-tree',
-    'poseidon-lite',
 ];
 
 export default defineConfig({

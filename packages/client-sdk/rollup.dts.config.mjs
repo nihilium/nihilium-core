@@ -7,14 +7,10 @@ import { nodeResolve } from '@rollup/plugin-node-resolve';
 // Processor/DataStream/Persistence are stubs. respectExternal follows into and inlines
 // external .d.ts files rather than leaving bare imports behind.
 //
-// poseidon-lite (the ZKEmail email hash, a declared runtime dep) is kept external, matching the
-// browser runtime build.
-//
 // rollup-plugin-dts follows modules via TypeScript's resolver, which does not honor the
 // 'browser' export condition -- the `paths` map forces core's browser declarations (and
 // the flat types barrel) so the emitted types match the runtime.
 const shared = {
-  external: ['poseidon-lite'],
   plugins: [
     nodeResolve({
       extensions: ['.d.ts', '.ts', '.mjs', '.js'],

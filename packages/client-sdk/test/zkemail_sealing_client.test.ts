@@ -37,9 +37,23 @@ describe("ZKEmailSealingClient wiring", () => {
             expect(hashEmailAddress("user@example.com")).to.equal(hash);
         });
 
-        it("distinguishes addresses, including case and near-misses", () => {
+        // Reference values from the circuit's own prover: nihilium-zk-email `zk address-hash --address <a>`.
+        it("matches the zk-email circuit's address hash", () => {
+            expect(hashEmailAddress("alice@example.com"))
+                .to.equal("0x3360f6f4d2da2ab6a2ea753a1b4b17820cef7c472659bfcf2eaa845307eaf86d");
+            // The longest address the circuit packs: all 9 limbs full.
+            expect(hashEmailAddress("a".repeat(267) + "@example.com"))
+                .to.equal("0x50ad3ee35053f95e2234bea384dc44d660fa4d8a703716aaa3707b090d2c5e76");
+        });
+
+        it("lowercases like the circuit does, so a mixed-case seal still opens", () => {
+            const expected = "0x17538808923a6b4dabb91eff2fa0db73d82eca8f33ff5183ce2d80656abd1661";
+            expect(hashEmailAddress("Alice.Smith@Example.COM")).to.equal(expected);
+            expect(hashEmailAddress("alice.smith@example.com")).to.equal(expected);
+        });
+
+        it("distinguishes near-miss addresses", () => {
             const base = hashEmailAddress("user@example.com");
-            expect(hashEmailAddress("User@example.com")).to.not.equal(base);
             expect(hashEmailAddress("user@example.co")).to.not.equal(base);
             expect(hashEmailAddress("")).to.not.equal(base);
         });
@@ -54,7 +68,7 @@ describe("ZKEmailSealingClient wiring", () => {
         it("rejects an address longer than the circuit can pack", () => {
             // Silently truncating would produce a hash the circuit never reproduces, and the failure
             // would only surface much later as a proof that will not verify.
-            expect(() => hashEmailAddress("a".repeat(250) + "@example.com")).to.throw(/at most 256/);
+            expect(() => hashEmailAddress("a".repeat(268) + "@example.com")).to.throw(/at most 279/);
         });
     });
 

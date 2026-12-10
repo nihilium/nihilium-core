@@ -43,12 +43,11 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
-      // poseidon-lite (BN254 Poseidon for the ZKEmail email hash; a declared runtime dep) stays
-      // external; everything else is inlined for a standalone tarball.
+      // Everything is inlined for a standalone tarball except the declared runtime deps below.
       // @nihilium/groth16-ark (the arkworks prover glue; its wasm comes from IPFS) stays external
       // too: its multi-thread glue spawns a worker via new URL(..., import.meta.url), which only
       // the consuming app's bundler can resolve -- once bundled here, the reference is unusable.
-      external: ['poseidon-lite', '@zkpassport/utils', /^@nihilium\/groth16-ark(\/|$)/],
+      external: ['@zkpassport/utils', /^@nihilium\/groth16-ark(\/|$)/],
     },
     chunkSizeWarningLimit: 100000,
   },

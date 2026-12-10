@@ -20,7 +20,6 @@ publish if any of its checks trips.
 | arkworks (`ark-ff`, `ark-ec`, `ark-bls12-381`, `ark-ed-on-bls12-381-bandersnatch`, `ark-groth16`, …) | MIT OR Apache-2.0 | compiled into the wasm |
 | RustCrypto (`aes-gcm`, `hkdf`, `sha2`, `sha3`, …) | MIT OR Apache-2.0 | compiled into the wasm |
 | Poseidon2 BLS12-381 instance (HorizenLabs/poseidon2 @ `055bde3f`) | MIT | round constants vendored under `params/hash/poseidon2/`, compiled into the wasm, the circuits and `Poseidon2Lib.sol` |
-| `poseidon-lite` | MIT | declared (BN254 Poseidon for the ZKEmail email hash) |
 | `fixed-merkle-tree` | MIT | bundled / declared |
 | `ethers`, `axios`, `crypto-js`, `@noble/hashes`, `@ethereumjs/*`, `@zkpassport/utils`, `@openzeppelin/contracts` | MIT | declared |
 

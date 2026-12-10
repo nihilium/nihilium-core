@@ -1,6 +1,6 @@
 [package]
 name = "groth16-ark"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2021"
 authors = ["Nihilium Team"]
 description = "arkworks Groth16 toolchain on BLS12-381 for circom circuits: r1cs import, setup, proving, verification, EIP-2537 proof codec, Solidity verifier generation"

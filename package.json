@@ -1,7 +1,7 @@
 {
   "name": "privacy-accounts",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "workspaces": [
     "./packages/groth16-ark",
     "./packages/crypto-rs",

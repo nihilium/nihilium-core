@@ -1,6 +1,6 @@
 {
   "name": "datastream-server",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Webservice for EVMDataStream",
   "main": "dist/server.js",
   "scripts": {

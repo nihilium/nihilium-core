@@ -57,11 +57,6 @@ const ALLOW_PATTERNS = [
     [/^\.(git|docker)ignore$/, ["zkey/ptau artifacts"], "ignore rules for stray artifacts"],
     ["THIRD_PARTY_LICENSES.md", ["bn254 name", "bn254 poseidon libs", "snarkjs toolchain"], "names what was replaced and the ZKEmail dependency"],
     ["README.md", ["bn254 name", "babyjubjub"], "documents the 2.0 migration and the ZKEmail/ZKPassport exception"],
-    ["packages/client-sdk/vite.config.mjs", ["bn254 name"], "ZKEmail email hash bundling"],
-    // poseidon-lite is BN254 Poseidon for the ZKEmail email hash (scenarios/zkemail/email_hash.ts).
-    ["packages/client-sdk/package.json", ["bn254 poseidon libs"], "ZKEmail email hash dependency"],
-    [/^packages\/client-sdk\/(vite\.config(\.node)?|rollup\.dts\.config)\.mjs$/, ["bn254 poseidon libs"], "ZKEmail email hash bundling"],
-    ["packages/client-sdk/scripts/report-node-externals.mjs", ["bn254 poseidon libs"], "ZKEmail email hash bundling"],
     // tied_hash is truncated to 248 bits so it fits the BN254 field of the (upstream) ZKEmail circuits.
     ["packages/crypto-rs/src/circuit_inputs.rs", ["bn254 name"], "ZKEmail field bound"],
     ["packages/zkp-circuits/circom-circuits/circuits/HashTie.circom", ["bn254 name"], "ZKEmail field bound"],

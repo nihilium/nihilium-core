@@ -59,11 +59,7 @@ const unused = Object.keys(declared).filter((n) => !external.includes(n));
 console.log("External packages the node build imports:");
 for (const name of external) console.log(`  ${name}${name in declared ? "" : "   <-- NOT DECLARED"}`);
 console.log(`\nNode builtins used: ${usedBuiltins.join(", ") || "(none)"}`);
-// poseidon-lite (the ZKEmail email hash) is externalized by the *browser* build (vite.config.mjs)
-// and inlined here. It is therefore a real dependency of the package even though this build does
-// not import it.
-const EXPECTED_UNUSED = new Set(["poseidon-lite"]);
-const surprising = unused.filter((n) => !EXPECTED_UNUSED.has(n));
+const surprising = unused;
 if (surprising.length) {
     console.log(`\nDeclared but imported by neither build -- candidates for removal: ${surprising.join(", ")}`);
 }

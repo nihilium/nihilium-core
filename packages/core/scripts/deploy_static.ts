@@ -7,6 +7,12 @@ import { VERIFIER_CONFIGS, PROXY_CONFIGS } from "./static_contracts";
 import { assertEip2537, assertSetupAllowed } from "./preflight";
 dotenv.config();
 
+/**
+ * DRY_RUN=1: run every check and print what would be deployed, with which arguments, but send no
+ * transaction and write no file. Use it before a real run on a live chain.
+ */
+const DRY_RUN = !!process.env.DRY_RUN && process.env.DRY_RUN !== "0";
+
 // Interface for deployed contract data
 interface DeployedContract {
     name: string;
@@ -21,6 +27,11 @@ interface DeploymentData {
     [contractName: string]: {
         address: string;
         abi: any[];
+        /**
+         * Resolved constructor arguments, recorded for proxies. Their bytecode does not change when
+         * an address they forward to does, so these are what tell the next run to redeploy.
+         */
+        args?: any[];
     };
 }
 
@@ -39,6 +50,11 @@ async function deployContract(
     // Constructor arguments
     ...args: any[]
 ): Promise<DeployedContract> {
+    if (DRY_RUN) {
+        console.log(`[dry run] would deploy ${contractName} with args ${JSON.stringify(args)}`);
+        const factory = await (hre as any).ethers.getContractFactory(factoryName, deployer);
+        return { name: contractName, address: `(dry run: new ${contractName})`, bytecode: factory.bytecode, abi: [] };
+    }
     console.log(`Deploying ${contractName}...`);
     //const nonce = await deployer.provider?.getTransactionCount(deployer.address, "pending");
     const factory = await (hre as any).ethers.getContractFactory(factoryName, deployer);
@@ -135,7 +151,8 @@ function loadExistingDeployments(chainId: string): { deploymentData: DeploymentD
                 // New format: remove bytecode from deployment data
                 deploymentData[name] = {
                     address: existing.address || "",
-                    abi: existing.abi || []
+                    abi: existing.abi || [],
+                    ...(existing.args ? { args: existing.args } : {}),
                 };
                 // If bytecode exists in old format, migrate it to bytecode map
                 if (existing.bytecode && !bytecodeMap[name]) {
@@ -152,8 +169,33 @@ function loadExistingDeployments(chainId: string): { deploymentData: DeploymentD
     return { deploymentData, bytecodeMap, knownDeployedContracts };
 }
 
+/**
+ * Bytecode without solc's trailing CBOR metadata. The metadata holds hashes of every source file
+ * the contract imports, so editing an unrelated line in a shared file (a new constant in the
+ * generated NihiliumParams.sol, say) changes it while the code itself is identical. Comparing it
+ * would redeploy such a contract, and hand it a new address, for nothing.
+ */
+function withoutMetadata(bytecode: string): string {
+    const hex = bytecode.startsWith("0x") ? bytecode.slice(2) : bytecode;
+    if (hex.length < 4) return hex;
+    const metadataBytes = parseInt(hex.slice(-4), 16);
+    const cut = hex.length - 4 - 2 * metadataBytes;
+    // Only strip when the length word points at a CBOR map (a2..a5); otherwise compare everything.
+    return cut > 0 && /^a[2-5]$/.test(hex.slice(cut, cut + 2)) ? hex.slice(0, cut) : hex;
+}
+
+/** Constructor arguments in a comparable form: addresses are compared without regard to case. */
+const normalizeArgs = (args: any[]): string => JSON.stringify(args, (_k, v) => (typeof v === "string" ? v.toLowerCase() : v));
+
 // Helper to check if contract needs redeployment
-function needsRedeployment(contractName: string, newBytecode: string, existingDeployments: DeploymentData, bytecodeMap: BytecodeMap): boolean {
+function needsRedeployment(
+    contractName: string,
+    newBytecode: string,
+    existingDeployments: DeploymentData,
+    bytecodeMap: BytecodeMap,
+    // Resolved constructor arguments, for contracts whose arguments can change between runs.
+    args?: any[],
+): boolean {
     const existing = existingDeployments[contractName];
     if (!existing || !existing.address) {
         console.log(`${contractName}: No existing deployment found - needs deployment`);
@@ -161,9 +203,26 @@ function needsRedeployment(contractName: string, newBytecode: string, existingDe
     }
 
     const existingBytecode = bytecodeMap[contractName];
-    if (!existingBytecode || existingBytecode !== newBytecode) {
+    if (!existingBytecode || withoutMetadata(existingBytecode) !== withoutMetadata(newBytecode)) {
         console.log(`${contractName}: Bytecode changed - needs redeployment`);
         return true;
+    }
+
+    if (args) {
+        if (!existing.args) {
+            // Never silently assumed equal: a proxy pinned to a retired verifier keeps "working"
+            // while every new proof fails against it. Record what it was deployed with first.
+            throw new Error(
+                `${contractName}: the deployment record has no constructor arguments, so a changed ` +
+                `argument cannot be detected. Add "args" to its entry in deployed-contracts-<chain>.json ` +
+                `(the values it was deployed with), then re-run.`);
+        }
+        if (normalizeArgs(existing.args) !== normalizeArgs(args)) {
+            console.log(`${contractName}: Constructor arguments changed - needs redeployment`);
+            console.log(`  was: ${JSON.stringify(existing.args)}`);
+            console.log(`  now: ${JSON.stringify(args)}`);
+            return true;
+        }
     }
 
     console.log(`${contractName}: Bytecode unchanged - skipping deployment (${existing.address})`);
@@ -172,6 +231,7 @@ function needsRedeployment(contractName: string, newBytecode: string, existingDe
 
 // Helper to save deployment state to files
 function saveDeploymentState(chainId: string, deploymentData: DeploymentData, bytecodeMap: BytecodeMap): void {
+    if (DRY_RUN) return;
     const deploymentFilename = `deployed-contracts-${chainId}.json`;
     const deploymentByteCodeFilename = `deployed-contracts-bytecode-${chainId}.json`;
 
@@ -335,10 +395,10 @@ async function main() {
         }
 
         const contractBytecode = getContractBytecode(config.artifactPath);
-        if (needsRedeployment(config.name, contractBytecode, existingDeployments, existingBytecodeMap)) {
+        if (needsRedeployment(config.name, contractBytecode, existingDeployments, existingBytecodeMap, resolved)) {
             const proxy = await deployContract(
                 config.name, config.contractPath, wallet, gasPrice, nonce, ...resolved);
-            deploymentData[proxy.name] = { address: proxy.address, abi: proxy.abi };
+            deploymentData[proxy.name] = { address: proxy.address, abi: proxy.abi, args: resolved };
             bytecodeMap[proxy.name] = proxy.bytecode;
             verifierAddresses[config.name] = proxy.address;
             registerAliases(config.aliases, proxy.address, proxy.abi, proxy.bytecode);
