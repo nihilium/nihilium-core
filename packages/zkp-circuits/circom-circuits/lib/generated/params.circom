@@ -17,6 +17,8 @@ function SUBGROUP_ORDER_BITS() { return 253; }
 
 function DOMAIN_CT_EPHEMERAL() { return 2; }
 function DOMAIN_CT_POINTS() { return 1; }
+function DOMAIN_DKIM_KEY_HASH() { return 12; }
+function DOMAIN_EMAIL_ADDRESS_HASH() { return 13; }
 function DOMAIN_HASH_TIE() { return 10; }
 function DOMAIN_METADATA_COMMIT() { return 5; }
 function DOMAIN_METADATA_ROOT() { return 4; }

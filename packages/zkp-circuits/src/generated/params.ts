@@ -17,6 +17,8 @@ export const CURVE = {
 export const DOMAINS = {
     CT_EPHEMERAL: 2,
     CT_POINTS: 1,
+    DKIM_KEY_HASH: 12,
+    EMAIL_ADDRESS_HASH: 13,
     HASH_TIE: 10,
     METADATA_COMMIT: 5,
     METADATA_ROOT: 4,

@@ -26,6 +26,8 @@ pub const DLOG_DECODE_BITS: u32 = 32;
 pub mod domain {
     pub const CT_EPHEMERAL: u64 = 2;
     pub const CT_POINTS: u64 = 1;
+    pub const DKIM_KEY_HASH: u64 = 12;
+    pub const EMAIL_ADDRESS_HASH: u64 = 13;
     pub const HASH_TIE: u64 = 10;
     pub const METADATA_COMMIT: u64 = 5;
     pub const METADATA_ROOT: u64 = 4;
@@ -39,6 +41,8 @@ pub mod domain {
     pub const ALL: &[(&str, u64)] = &[
         ("CT_EPHEMERAL", 2),
         ("CT_POINTS", 1),
+        ("DKIM_KEY_HASH", 12),
+        ("EMAIL_ADDRESS_HASH", 13),
         ("HASH_TIE", 10),
         ("METADATA_COMMIT", 5),
         ("METADATA_ROOT", 4),

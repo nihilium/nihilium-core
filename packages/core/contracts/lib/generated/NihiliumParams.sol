@@ -14,6 +14,8 @@ library NihiliumParams {
     uint256 internal constant SUBGROUP_ORDER = 13108968793781547619861935127046491459309155893440570251786403306729687672801;
     uint256 internal constant DOMAIN_CT_EPHEMERAL = 2;
     uint256 internal constant DOMAIN_CT_POINTS = 1;
+    uint256 internal constant DOMAIN_DKIM_KEY_HASH = 12;
+    uint256 internal constant DOMAIN_EMAIL_ADDRESS_HASH = 13;
     uint256 internal constant DOMAIN_HASH_TIE = 10;
     uint256 internal constant DOMAIN_METADATA_COMMIT = 5;
     uint256 internal constant DOMAIN_METADATA_ROOT = 4;

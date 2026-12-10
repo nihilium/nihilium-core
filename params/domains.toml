@@ -13,6 +13,8 @@ REVEAL_VALUE = 8        # H(severed_commit_preimage, severed_random_value)
 SCHNORR_CHALLENGE = 9   # c = H(R, A, m)
 HASH_TIE = 10           # hash_tie circuit: tied_hash = low248(H(pre_image))
 USER_PREIMAGE = 11      # Poseidon2Verifier unseal condition (1..3 user inputs)
+DKIM_KEY_HASH = 12      # zk-email: RSA modulus (17x121-bit limbs, pair-merged to 9) -> DKIM registry key hash
+EMAIL_ADDRESS_HASH = 13 # zk-email: lowercased sender address, 9x31-byte LE packing
 
 [tags]
 registry_pok = "registry-pok"
