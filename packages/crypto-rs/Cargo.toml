@@ -1,6 +1,6 @@
 [package]
 name = "nihilium-crypto"
-version = "2.0.2"
+version = "2.1.0"
 edition = "2021"
 authors = ["Nihilium Team"]
 description = "Nihilium off-chain cryptography: Bandersnatch (BLS12-381 Fr), Poseidon2 sponge, Schnorr, exponential ElGamal, ECIES, DLEQ, threshold DTE, registry PoK, circuit input builders"

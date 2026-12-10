@@ -1,6 +1,6 @@
 {
   "name": "@nihilium/zkp-circuits",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Nihilium circom circuits (BLS12-381) with a TypeScript wrapper: arkworks Groth16 proving, crypto-rs cryptography",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -20,8 +20,8 @@
     "upload:hash_tie": "node ./scripts/upload_to_pinata.js hash_tie"
   },
   "dependencies": {
-    "@nihilium/crypto-rs": "2.0.2",
-    "@nihilium/groth16-ark": "2.0.2"
+    "@nihilium/crypto-rs": "2.1.0",
+    "@nihilium/groth16-ark": "2.1.0"
   },
   "devDependencies": {
     "@types/chai": "^4.3.20",

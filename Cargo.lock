@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "groth16-ark"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "ark-bls12-381",
  "ark-ec",
@@ -665,7 +665,7 @@ dependencies = [
 
 [[package]]
 name = "nihilium-codegen"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "hex",
  "num-bigint",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "nihilium-crypto"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "aes-gcm",
  "ark-bls12-381",
