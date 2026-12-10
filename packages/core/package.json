@@ -1,6 +1,6 @@
 {
   "name": "@nihilium/core",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "TypeScript library for privacy-preserving computations using Circom",
   "private": true,
   "main": "dist/index.js",

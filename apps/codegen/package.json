@@ -1,6 +1,6 @@
 {
   "name": "@nihilium/codegen",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Generate typed unseal resolver scaffolding from a Nihilium template",
   "license": "Apache-2.0",
   "main": "dist/cli.js",

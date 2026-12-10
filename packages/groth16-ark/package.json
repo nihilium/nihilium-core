@@ -1,6 +1,6 @@
 {
   "name": "@nihilium/groth16-ark",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "arkworks Groth16 prover and verifier (wasm) for circom circuits on BLS12-381: .arkkey proving keys, circom .wtns witnesses, 512-byte EIP-2537 proofs. pkg-web / pkg-web-mt are glue only: init() them with the prover wasm bytes (served from IPFS); pkg-node self-loads (benchmarks/tests).",
   "type": "module",
   "types": "./pkg-web/groth16_ark.d.ts",

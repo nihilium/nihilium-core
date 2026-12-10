@@ -1,6 +1,6 @@
 {
   "name": "@nihilium/registry-manager",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "CLI for managing Nihilium processor and datastream registry entries",
   "license": "Apache-2.0",
   "main": "dist/cli.js",
