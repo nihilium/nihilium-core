@@ -20,6 +20,11 @@
  *   --proxy <addr>  our ZKPassportProof    (default: looked up in deployed-contracts-<chain>.json)
  *   --root <addr>   ZKPassport root        (default: known_deployed_contracts-<chain>.json)
  *   --max-major/--max-minor/--max-patch    version scan bounds (default 1 / 40 / 8)
+ *   --log-range <n> blocks per eth_getLogs request (default 30000; shrinks if the RPC refuses)
+ *   --send-rpc <url> endpoint for sending transactions (default: --rpc). Reads need full history
+ *                   (log scans from each SubVerifier's deployment); sends need an RPC that does not
+ *                   rate-limit eth_sendRawTransaction. Not every endpoint does both.
+ *   --wait-ms <n>   how long to wait for each transaction to be mined (default 180000)
  *   --json          machine-readable output
  *
  * ------------------------------------------------------------------------------------------
@@ -114,6 +119,22 @@ const readJson = (file) => {
 
 const log = (...a) => { if (!JSON_OUT) console.log(...a); };
 
+/**
+ * Retry a read a few times with backoff. Public RPCs answer a burst of eth_calls with errors that
+ * carry no revert data ("missing revert data") even for getters that exist, so one failed read
+ * must not end the run or be taken for a real revert.
+ */
+async function retry(fn, tries = 5) {
+    for (let i = 1; ; i++) {
+        try {
+            return await fn();
+        } catch (e) {
+            if (i >= tries) throw e;
+            await new Promise((r) => setTimeout(r, 400 * i));
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------ discovery
 
 /** Probe the semver grid for versions the root verifier knows. Returns [{version, subVerifier}]. */
@@ -145,20 +166,64 @@ async function discoverVersions(root) {
 }
 
 /**
+ * The block a contract was deployed in, found by binary search on getCode. Scanning logs from
+ * there instead of block 0 cuts a SubVerifier's scan from millions of blocks to its own lifetime.
+ * Needs historical state; an RPC without it falls back to block 0, which is slower but complete.
+ */
+async function findDeployBlock(provider, address, latest) {
+    try {
+        let lo = 0, hi = latest;
+        while (lo < hi) {
+            const mid = Math.floor((lo + hi) / 2);
+            if ((await provider.getCode(address, mid)) !== "0x") hi = mid; else lo = mid + 1;
+        }
+        return lo;
+    } catch {
+        return 0;
+    }
+}
+
+/**
+ * eth_getLogs over [fromBlock, toBlock] in windows the RPC accepts. Public endpoints cap the
+ * block range of one request (ethpandaops: 30k), so a single 0..latest query is refused. The
+ * window starts at --log-range (default 30000), follows the cap when the error states one, and
+ * otherwise halves down to 500 blocks before giving up.
+ */
+async function getLogsChunked(provider, filter, fromBlock, toBlock) {
+    let step = Number(flag("log-range", "30000"));
+    const out = [];
+    for (let from = fromBlock; from <= toBlock;) {
+        const to = Math.min(from + step - 1, toBlock);
+        try {
+            out.push(...await provider.getLogs({ ...filter, fromBlock: from, toBlock: to }));
+            from = to + 1;
+        } catch (e) {
+            const cap = /maxAllowedRange"?\s*:\s*(\d+)/.exec(JSON.stringify(e.error ?? e.info ?? e.message ?? ""));
+            const next = cap && Number(cap[1]) < step ? Number(cap[1]) : Math.floor(step / 2);
+            if (next < 500) throw e;
+            step = next;
+        }
+    }
+    return out;
+}
+
+/**
  * Every vkeyHash a SubVerifier still holds, read from its registration events and then confirmed
  * through the getter. Returns a Map of vkeyHash -> { verifier, retired }.
  */
 async function readSubVerifier(provider, subVerifier) {
-    const logs = await provider.getLogs({
-        address: subVerifier, topics: [REGISTERED_TOPIC], fromBlock: 0, toBlock: "latest",
-    });
+    const latest = await provider.getBlockNumber();
+    const fromBlock = await findDeployBlock(provider, subVerifier, latest);
+    const logs = await getLogsChunked(provider, { address: subVerifier, topics: [REGISTERED_TOPIC] }, fromBlock, latest);
     const entries = new Map();
     for (const entry of logs) {
         const vkeyHash = entry.topics[2];
         // The event is history; the getter is current state. Removal upstream shows up here.
-        const ret = await provider.call({
-            to: subVerifier, data: SUB_LOOKUP_SELECTOR + vkeyHash.slice(2),
-        });
+        // A revert reads as "not held", like ZKPassportProof._lookup, which learnVerifier uses.
+        let ret = "0x";
+        try {
+            ret = await retry(() => provider.call({ to: subVerifier, data: SUB_LOOKUP_SELECTOR + vkeyHash.slice(2) }));
+        } catch { /* reverted: not held */ }
         const current = ret.length >= 66
             ? ethers.getAddress("0x" + ret.slice(26, 66)) : ethers.ZeroAddress;
         entries.set(vkeyHash, {
@@ -238,11 +303,9 @@ function resolveRootAddress() {
 async function diff(proxy, rows) {
     const out = [];
     for (const row of rows) {
-        const [ours, versionOf, banned] = await Promise.all([
-            proxy.verifiers(row.vkeyHash),
-            proxy.versionOf(row.vkeyHash),
-            proxy.bannedAt(row.vkeyHash),
-        ]);
+        const ours = await retry(() => proxy.verifiers(row.vkeyHash));
+        const versionOf = await retry(() => proxy.versionOf(row.vkeyHash));
+        const banned = await retry(() => proxy.bannedAt(row.vkeyHash));
         const learned = ours !== ethers.ZeroAddress;
         let state;
         if (banned > 0n) state = "BANNED";                       // ban already stamped
@@ -296,7 +359,8 @@ async function main() {
     log(envResult.error
         ? `env: no ${envFile} at ${envPath} (using the ambient environment)`
         : `env: loaded ${envPath}`);
-    log(`chain ${CHAIN} via ${RPC}`);
+    // Host only: a provider URL often carries an API key in its path or query.
+    log(`chain ${CHAIN} via ${(() => { try { return new URL(RPC).host; } catch { return "(rpc)"; } })()}`);
     log(`root verifier ${rootAddress}`);
     if ((await provider.getCode(rootAddress)) === "0x") {
         throw new Error(`No ZKPassport root verifier deployed at ${rootAddress} on chain ${CHAIN}`);
@@ -369,29 +433,40 @@ async function main() {
             `Pass --env .env.sepolia, or run the zkpassport-sync-sepolia npm script.`);
     }
 
-    const wallet = new ethers.Wallet(process.env.PRIVATE_KEY, provider);
+    const sendRpc = flag("send-rpc", RPC);
+    const sendProvider = sendRpc === RPC ? provider : new ethers.JsonRpcProvider(sendRpc, CHAIN, { staticNetwork: true });
+    const wallet = new ethers.Wallet(process.env.PRIVATE_KEY, sendProvider);
     log(`\nsending as ${wallet.address}`);
     const writable = proxy.connect(wallet);
 
-    // Nonces are tracked here rather than left to the provider. Ethers caches the pending count
-    // per block, and on a fast chain the next send in this loop can be assigned a nonce that the
-    // previous one already used -- which surfaces as "nonce has already been used" on alternate
-    // transactions. Only a send that actually goes out consumes one.
-    let nonce = await provider.getTransactionCount(wallet.address, "pending");
+    // The nonce is read fresh for every send, never counted up locally. The Sepolia deploy wallet
+    // is shared with the datastream service, which calls insert() every 10 minutes: a locally
+    // tracked nonce collides with its transactions, one of the two is dropped, and waiting on the
+    // dropped one never returns. Each send therefore waits with a timeout, and the outcome is
+    // decided by reading our contract -- the only state that matters -- before trying again.
+    const WAIT_MS = Number(flag("wait-ms", "180000"));
+    const learned = async (r) => (await retry(() => proxy.verifiers(r.vkeyHash))) !== ethers.ZeroAddress;
     let ok = 0;
     for (const r of todo) {
-        try {
-            // staticCall first: learnVerifier reverts on "Already learned" / "Unknown upstream" /
-            // "Verifier has no code". Checking before spending a nonce keeps one bad entry from
-            // stranding the rest of the batch.
-            await writable.learnVerifier.staticCall(r.versionKey, r.vkeyHash);
-            const tx = await writable.learnVerifier(r.versionKey, r.vkeyHash, { nonce: nonce++ });
-            log(`  ${r.vkeyHash.slice(0, 18)}... tx ${tx.hash}`);
-            await tx.wait();
-            ok++;
-        } catch (e) {
-            log(`  ${r.vkeyHash.slice(0, 18)}... FAILED: ${(e.shortMessage || e.message).slice(0, 120)}`);
+        const tag = `  ${r.vkeyHash.slice(0, 18)}...`;
+        let done = false;
+        for (let attempt = 1; attempt <= 3 && !done; attempt++) {
+            try {
+                // staticCall first: learnVerifier reverts on "Already learned" / "Unknown upstream" /
+                // "Verifier has no code", and a revert here must not spend a nonce.
+                await writable.learnVerifier.staticCall(r.versionKey, r.vkeyHash);
+                const nonce = await sendProvider.getTransactionCount(wallet.address, "pending");
+                const tx = await writable.learnVerifier(r.versionKey, r.vkeyHash, { nonce });
+                log(`${tag} tx ${tx.hash} (nonce ${nonce})`);
+                await tx.wait(1, WAIT_MS);
+                done = true;
+            } catch (e) {
+                // A timeout or a dropped/replaced transaction may still have left the entry learned.
+                if (await learned(r).catch(() => false)) { done = true; break; }
+                log(`${tag} attempt ${attempt} failed: ${(e.shortMessage || e.message).slice(0, 120)}`);
+            }
         }
+        if (done) ok++; else log(`${tag} FAILED after 3 attempts`);
     }
     log(`\nlearned ${ok}/${todo.length}. Re-run \`status\` to confirm.`);
 }
