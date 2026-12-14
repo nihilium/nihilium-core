@@ -32,13 +32,40 @@ interface IDatastreamRegistry {
 // Condition Verifier Registry
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// @notice How a registered contract behaves when a processor executes it.
+///         PURE: reads no storage on any account. The code alone determines the result, so
+///               a processor loads the bytecode once and never has to sync anything.
+///         VIEW: reads storage, but only of the contracts listed as its `stateDeps`. The result
+///               depends on the block it is evaluated at, so a processor must keep that storage
+///               in sync (ZKPassportProof's learned verifier table, ZKEmailProof's DKIM registry).
+enum ConditionKind {
+    PURE,
+    VIEW
+}
+
+/// @notice Why a contract is in the registry.
+///         CONDITION:  may be used as the IVerifier of an unseal-condition chain step.
+///         DEPENDENCY: never a condition itself, but a condition reads its storage or runs its
+///                     code, so a processor must have it loaded (DKIMRegistry, the email
+///                     Groth16 verifiers behind ZKEmailProof, ChainedProofV2).
+enum ConditionRole {
+    CONDITION,
+    DEPENDENCY
+}
+
 interface IConditionVerifierRegistry {
-    /// @notice Returns true if `verifier` is currently in the approved set.
+    /// @notice Returns true if `verifier` is active with role CONDITION.
     function isRegistered(address verifier) external view returns (bool);
 
-    /// @notice Returns true if the live bytecode of `verifier` matches the hash
-    ///         captured at registration time, confirming the contract is immutable.
+    /// @notice Returns true if the live bytecode of `verifier`, and of every state
+    ///         dependency it declares, still matches the hashes captured at registration.
     function verifyIntegrity(address verifier) external view returns (bool);
+
+    /// @notice PURE or VIEW, as declared at registration.
+    function getKind(address verifier) external view returns (ConditionKind);
+
+    /// @notice The contracts whose storage `verifier` reads (empty for PURE).
+    function getStateDeps(address verifier) external view returns (address[] memory);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

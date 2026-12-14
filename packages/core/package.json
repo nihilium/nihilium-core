@@ -1,6 +1,6 @@
 {
   "name": "@nihilium/core",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "TypeScript library for privacy-preserving computations using Circom",
   "private": true,
   "main": "dist/index.js",
@@ -55,6 +55,10 @@
     "zkpassport-verifiers-sepolia": "dotenv -e .env.sepolia -- sh -c 'node scripts/zkpassport_verifiers.mjs status'",
     "zkpassport-verifiers-upstream-sepolia": "dotenv -e .env.sepolia -- sh -c 'node scripts/zkpassport_verifiers.mjs upstream'",
     "zkpassport-sync-sepolia": "dotenv -e .env.sepolia -- sh -c 'node scripts/zkpassport_verifiers.mjs sync --apply'",
+    "condition-registry": "ts-node --transpile-only -O '{\"module\":\"commonjs\"}' scripts/condition_registry.ts",
+    "condition-registry-sepolia": "dotenv -e .env.sepolia -- sh -c 'npm run condition-registry -- status'",
+    "condition-registry-sync-sepolia": "dotenv -e .env.sepolia -- sh -c 'npm run condition-registry -- sync --apply'",
+    "condition-registry-calldata-sepolia": "dotenv -e .env.sepolia -- sh -c 'npm run -s condition-registry -- sync --calldata'",
     "test-circuits": "TS_NODE_PROJECT=./test/tsconfig.json ts-mocha --timeout 5000000 --no-config --require mocha-suppress-logs ./test/full.test.ts --exit",
     "lint": "eslint src/**/*.ts",
     "format": "prettier --write \"src/**/*.ts\"",

@@ -1,7 +1,8 @@
 /**
  * ProcessorClient and DatastreamClient against a local anvil chain: registration, key registration with the
  * Bandersnatch proof of possession built in wasm (crypto-rs through @nihilium/zkp-circuits), idempotency, and
- * the derived keys matching what the processor derives from the same secrets.
+ * the derived keys matching what the processor derives from the same secrets. ConditionVerifierClient:
+ * PURE / VIEW registration, aliases, and the same state read through the views and rebuilt from events.
  *
  *   forge build && npx ts-node --project test/tsconfig.json test/clients.anvil.ts
  *
@@ -13,7 +14,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { ContractFactory, JsonRpcProvider, NonceManager, Wallet, type Signer } from "ethers";
 import { deriveKeypair } from "@nihilium/zkp-circuits";
-import { ProcessorClient, DatastreamClient, keyId, isValidKey } from "../src";
+import { ProcessorClient, DatastreamClient, ConditionVerifierClient, keyId, isValidKey } from "../src";
 
 const PORT = 8547;
 const RPC = `http://127.0.0.1:${PORT}`;
@@ -21,6 +22,7 @@ const RPC = `http://127.0.0.1:${PORT}`;
 const DEPLOYER = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const PROCESSOR = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const OPERATOR = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
+const CONDITION_COMMITTEE = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const artifact = (path: string) => require(`../out/${path}`) as { abi: any; bytecode: { object: string } };
@@ -113,6 +115,51 @@ async function main() {
       assert.ok(active.some((k) => k.keyId === keyId(kp.pubKey[0], kp.pubKey[1])));
     }
     console.log("DatastreamClient: register + 2 signing keys + idempotent re-add: ok");
+
+    // ---------------------------------------------------------------- condition verifiers
+    const startBlock = await provider.getBlockNumber();
+    const conditionCommittee = new Wallet(CONDITION_COMMITTEE).address;
+    const conditionRegistry = await deploy(
+      "ConditionVerifierRegistry.sol/ConditionVerifierRegistry.json", deployer, conditionCommittee);
+    const pureVerifier = await deploy("ConditionVerifierRegistry.t.sol/PureVerifier.json", deployer);
+    const learned = await deploy("ConditionVerifierRegistry.t.sol/LearnedVerifier.json", deployer);
+    const keyStore = await deploy("ConditionVerifierRegistry.t.sol/KeyStore.json", deployer);
+
+    const cv = new ConditionVerifierClient({
+      rpcEndpoint: RPC, contractAddress: conditionRegistry, ethPrivateKey: CONDITION_COMMITTEE,
+    });
+    assert.equal(await cv.committee(), conditionCommittee);
+    await cv.register({ address: pureVerifier, role: "condition", kind: "pure", name: "Pure", description: "pure" });
+    await cv.register({ address: keyStore, role: "dependency", kind: "view", stateDeps: [keyStore], name: "KeyStore" });
+    await cv.register({
+      address: learned, role: "condition", kind: "view", stateDeps: [learned, keyStore], name: "Learned",
+    });
+    await cv.setAlias("LearnedAlias", learned);
+
+    assert.equal(await cv.getKind(pureVerifier), "pure");
+    assert.equal(await cv.isView(learned), true);
+    assert.deepEqual(await cv.getStateDeps(learned), [learned, keyStore]);
+    assert.equal(await cv.isRegistered(keyStore), false, "a dependency is not a condition");
+    assert.equal(await cv.verifyIntegrity(learned), true);
+    assert.equal(await cv.addressOf("LearnedAlias"), learned);
+    assert.equal(await cv.addressOf("missing"), undefined);
+    assert.deepEqual((await cv.getActiveEntries("condition")).map((e) => e.address), [pureVerifier, learned]);
+    assert.deepEqual((await cv.getActiveEntries("dependency")).map((e) => e.address), [keyStore]);
+
+    await cv.deregister(pureVerifier);
+    assert.equal(await cv.isRegistered(pureVerifier), false);
+    const history = await cv.getHistory(pureVerifier);
+    assert.equal(history.length, 1);
+    assert.ok(history[0].toBlock > history[0].fromBlock);
+
+    // The event log alone reproduces what the views say.
+    const snap = await cv.listFromEvents(startBlock, undefined, { chunk: 3 });
+    const views = await cv.getAllEntries();
+    assert.equal(snap.entries.size, views.length);
+    for (const v of views) assert.deepEqual(snap.entries.get(v.address), v);
+    assert.equal(snap.names.get("LearnedAlias"), learned);
+    assert.equal(snap.names.get("Pure"), pureVerifier);
+    console.log("ConditionVerifierClient: PURE/VIEW register, alias, deregister, views == events: ok");
     provider.destroy();
   } finally {
     anvil.kill();

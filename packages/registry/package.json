@@ -1,6 +1,6 @@
 {
   "name": "@nihilium/registry",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "On-chain registries for Nihilium protocol processors, datastreams and condition verifiers",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -28,10 +28,11 @@
     "deploy-anvil": "DEPLOY_NETWORK=anvil PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 forge script",
     "deploy-arbitrum-sepolia": "DEPLOY_NETWORK=arbitrum-sepolia forge script",
     "deploy": "dotenv -e .env -- sh -c 'forge script script/Deploy.s.sol:DeployScript --rpc-url \"$RPC_URL\" --broadcast'",
+    "deploy-condition-registry": "dotenv -e .env -- sh -c 'forge script script/DeployConditionRegistry.s.sol:DeployConditionRegistryScript --rpc-url \"$RPC_URL\" --broadcast'",
     "test:clients": "forge build && ts-node --project test/tsconfig.json test/clients.anvil.ts"
   },
   "dependencies": {
-    "@nihilium/zkp-circuits": "^2.1.1",
+    "@nihilium/zkp-circuits": "^2.2.0",
     "@openzeppelin/contracts": "^5.2.0",
     "dotenv": "^16.4.7",
     "ethers": "^6.14.0"

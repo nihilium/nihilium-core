@@ -38,11 +38,22 @@
  *   await ds.init();
  *   await ds.register();
  *   await ds.addAllKeys();
+ *
+ * Usage (ConditionVerifierClient, read-only):
+ *
+ *   import { ConditionVerifierClient, registryContracts } from "@nihilium/registry";
+ *
+ *   const reg = new ConditionVerifierClient({
+ *     rpcEndpoint:     "https://rpc.example.com",
+ *     contractAddress: registryContracts[11155111].conditionVerifierRegistry,
+ *   });
+ *   const conditions = await reg.getActiveEntries("condition");   // each says "pure" or "view"
  */
 
 export { ProcessorClient } from "./ProcessorClient";
 export { DatastreamClient } from "./DatastreamClient";
 export { StakeManager }     from "./StakeManager";
+export { ConditionVerifierClient } from "./ConditionVerifierClient";
 
 // Contract ABIs (from Forge build artifacts)
 export { processorRegistryAbi, datastreamRegistryAbi, conditionVerifierRegistryAbi } from "./abis";
@@ -69,6 +80,16 @@ export type {
   PendingRemoval,
   StakeManagerConfig,
 } from "./types";
+
+export type {
+  ConditionRole,
+  ConditionKind,
+  ConditionEntry,
+  ConditionRegistrationInput,
+  ConditionRegistrySnapshot,
+  ConditionVerifierClientConfig,
+  RegistrationWindow,
+} from "./ConditionVerifierClient";
 
 export type {
   DatastreamConfig,

@@ -16,5 +16,14 @@
         "0xd3459004b3050ad2039f132412d43f0bfdc39aeb6982d02410722b1c0aaaad3f"
       ]
     }
+  },
+  "ConditionVerifierRegistry": {
+    "address": "0xf9481Ea865977c3de8107dAA448Db80C9E5dBc45",
+    "deployer": "0xD08dee75DC7EBB76A69C15A3F77af42975655534",
+    "tx": "0x39a2618f10535c43aab99010d08de8fbde319f73159cc79c2abe67873bbd989d",
+    "block": 12335558,
+    "note": "Deployed with ethers and an explicit gas limit (11.17M used). Entries registered by packages/core/scripts/condition_registry.ts (sync --apply) while the deployer was committee, then the committee was transferred.",
+    "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+    "committeeTransferTx": "0x6a0b7f72ff903642ebb11afbace70f629c13e0f4644fdddf88e011ed5ab2f40d"
   }
 }

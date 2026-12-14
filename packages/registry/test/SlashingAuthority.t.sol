@@ -9,7 +9,7 @@ import {IVerifier} from "@nihilium/core/contracts/Interfaces.sol";
 import {ProcessorRegistry} from "../contracts/src/ProcessorRegistry.sol";
 import {ConditionVerifierRegistry} from "../contracts/src/ConditionVerifierRegistry.sol";
 import {SlashingAuthority} from "../contracts/src/SlashingAuthority.sol";
-import {SlashingChallengeStatus, SlashingType} from "../contracts/src/Interfaces.sol";
+import {SlashingChallengeStatus, SlashingType, ConditionRole, ConditionKind} from "../contracts/src/Interfaces.sol";
 
 contract MockVerifier is IVerifier {
     function verify(bytes calldata, bytes32[] calldata) external pure returns (bool) {
@@ -91,7 +91,14 @@ contract SlashingAuthorityTest is Test {
         );
 
         vm.prank(committee);
-        conditionRegistry.register(address(mockVerifier), "mock");
+        conditionRegistry.register(
+            address(mockVerifier),
+            ConditionRole.CONDITION,
+            ConditionKind.PURE,
+            new address[](0),
+            "mock",
+            "mock verifier"
+        );
 
         vm.prank(processor);
         processorRegistry.register(100, "p", "d", "http://x", "");

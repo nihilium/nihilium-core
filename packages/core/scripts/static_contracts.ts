@@ -96,3 +96,109 @@ export const PROXY_CONFIGS: ProxyConfig[] = [
 export const ALIAS_NAMES: ReadonlySet<string> = new Set(
     PROXY_CONFIGS.flatMap((config) => config.aliases ?? []),
 );
+
+// ------------------------------------------------------------------------------------------------
+// Condition registry classification
+// ------------------------------------------------------------------------------------------------
+
+/**
+ * How each contract is entered into the on-chain ConditionVerifierRegistry
+ * (packages/registry/contracts/src/ConditionVerifierRegistry.sol), read by
+ * scripts/condition_registry.ts.
+ *
+ *   role  "condition"   usable as the IVerifier of an unseal-condition chain step
+ *         "dependency"  not a condition, but a condition runs its code or reads its storage, so a
+ *                       processor has to load it as well
+ *   kind  "pure"        the calls a processor makes read no storage: load the code once, done
+ *         "view"        reads the storage of `stateDeps`: a processor has to keep that in sync
+ *
+ * `stateDeps` are names, resolved like everything else here; "self" means the contract itself.
+ * Every dep other than "self" must be classified too, so its code hash is pinned in the registry.
+ *
+ * Every name in deployed-contracts-<chain>.json and known_deployed_contracts-<chain>.json must be
+ * either classified here, skipped in REGISTRY_SKIPPED, or an alias (ALIAS_NAMES). The tool refuses
+ * to run otherwise: an unclassified name is how a new verifier would silently never be registered.
+ */
+export type RegistryRole = "condition" | "dependency";
+export type RegistryKind = "pure" | "view";
+
+export type RegistryClass = {
+    role: RegistryRole;
+    kind: RegistryKind;
+    stateDeps?: string[];
+    description: string;
+};
+
+const pureCondition = (description: string): RegistryClass =>
+    ({ role: "condition", kind: "pure", description });
+
+export const REGISTRY_CLASSIFICATION: Readonly<Record<string, RegistryClass>> = {
+    // VERIFIER_CONFIGS -- `verify` is declared pure in every one of them.
+    TopLevelMerkleProof: pureCondition("Groth16: top-level Merkle membership"),
+    MerkleTreeProof: pureCondition("Groth16: keccak Merkle tree membership"),
+    KeccakTreeEntry: pureCondition("Groth16: keccak tree entry"),
+    GreaterOrEqualThen: pureCondition("Groth16: value >= threshold"),
+    SmallerThan: pureCondition("Groth16: value < threshold"),
+    TimeDelayProof: pureCondition("Time delay between two public timestamps"),
+    VerifyEDDSA: pureCondition("Groth16: EdDSA signature"),
+    VerifyECDSA: pureCondition("Groth16: ECDSA signature"),
+    AdditionProof: pureCondition("Groth16: addition"),
+    ManualChoice: pureCondition("Manual choice signal"),
+    ValueInjection: pureCondition("Static value injection"),
+    Poseidon2Verifier: pureCondition("Groth16: Poseidon2 preimage"),
+    opening_proof: pureCondition("Groth16: seal opening proof"),
+    hash_tie: pureCondition("Groth16: hash tie between commitments"),
+    ZkPassportCustomDataFormatProof: pureCondition("ZKPassport custom data bound to the reveal value"),
+
+    // PROXY_CONFIGS -- both read state at verify time.
+    ZKEmailProof: {
+        role: "condition",
+        kind: "view",
+        stateDeps: ["self", "zk_email_registry"],
+        description: "ZK Email: routes to the 1024/2048 verifiers, checks the DKIM key in DKIMRegistry",
+    },
+    ZKPassportProof: {
+        role: "condition",
+        kind: "view",
+        stateDeps: ["self"],
+        description: "ZKPassport: routes by vkey hash through its learned verifier table (verifiers, bannedAt)",
+    },
+
+    // Deployed by special-cased code in deploy_static.ts.
+    ChainedProofV2: {
+        role: "dependency",
+        kind: "pure",
+        description: "Chained proof engine; the dryrun path processors replay reads no storage",
+    },
+
+    // known_deployed_contracts-<chain>.json -- third-party deployments our proxies depend on.
+    zk_email_proof_1024: {
+        role: "dependency",
+        kind: "pure",
+        description: "ZK Email Groth16 verifier (1024-bit RSA), called by ZKEmailProof",
+    },
+    zk_email_proof_2048: {
+        role: "dependency",
+        kind: "pure",
+        description: "ZK Email Groth16 verifier (2048-bit RSA), called by ZKEmailProof",
+    },
+    zk_email_registry: {
+        role: "dependency",
+        kind: "view",
+        stateDeps: ["self"],
+        description: "DKIMRegistry: DKIM public key hashes read by ZKEmailProof",
+    },
+    zkpassport_root_verifier: {
+        role: "dependency",
+        kind: "view",
+        stateDeps: ["self"],
+        description: "ZKPassport root verifier; read only when learning or banning, not by verify",
+    },
+};
+
+/** Names that are deliberately not registered, with the reason the tool prints. */
+export const REGISTRY_SKIPPED: Readonly<Record<string, string>> = {
+    EmpheralDualMerkleTreeKeccak: "datastream contract -- listed by DatastreamRegistry, not the condition registry",
+    EmpheralMerkleTreeKeccak: "legacy datastream contract, no longer deployed",
+    ChainedProof: "legacy chained proof engine, superseded by ChainedProofV2",
+};

@@ -4,53 +4,70 @@ pragma solidity ^0.8.0;
 import "./Interfaces.sol";
 
 /// @title ConditionVerifierRegistry
-/// @notice Committee-gated registry of approved unseal condition verifier
-///         contracts (§3.5, §5.1, §5.5).
+/// @notice Committee-gated registry of the contracts a processor needs in order to evaluate
+///         unseal conditions (§3.5, §5.1, §5.5).
 ///
-///         Verifier contracts must satisfy the IVerifier interface:
-///           verify(bytes calldata proof, bytes32[] calldata publicSignals) → bool
+///         Every entry declares, explicitly, how a processor has to treat it:
 ///
-///         Required properties (§5.1):
-///           • Pure / deterministic — same inputs always produce the same output.
-///           • Stateless — no on-chain state access during verification.
-///           • Non-upgradeable — immutable logic; no proxy patterns.
+///           role  CONDITION   usable as the IVerifier of a chain step:
+///                             verify(bytes proof, bytes32[] publicSignals) → bool
+///                 DEPENDENCY  not a condition, but a condition runs its code or reads its
+///                             storage, so it has to be loaded too.
 ///
-///         The registry captures each verifier's bytecode hash (extcodehash) at
-///         registration time.  Processors MUST call `verifyIntegrity` before
-///         executing a proof chain step (§5.5) to confirm the live bytecode has
-///         not changed.  A mismatch indicates an upgrade proxy was used and the
-///         committee should deregister the verifier.
+///           kind  PURE        reads no storage on any account. Load the code once; the result
+///                             never depends on the block.
+///                 VIEW        reads storage, limited to the declared `stateDeps`. The result
+///                             depends on the block, so the processor has to keep the storage of
+///                             those contracts in sync. ZKPassportProof is the canonical case:
+///                             `verify` reads the verifier table it learned from ZKPassport.
 ///
-///         Deregistration preserves the entry (active = false) so off-chain
-///         tooling can still confirm that a verifier WAS valid at some point
-///         in time, and to enable historical slash challenges that reference it.
+///         Contracts reached only through a CALL from PURE code (for example the Honk verifiers
+///         ZKPassportProof routes to) need no entry: their code can be loaded on demand and they
+///         hold no state of interest.
+///
+///         All registered logic must be non-upgradeable. The registry captures each contract's
+///         extcodehash at registration, and `verifyIntegrity` re-checks it, together with the
+///         hashes of every state dependency, before a proof-chain step is trusted (§5.5).
+///
+///         History is kept: every registration opens a window and deregistration closes it, so
+///         `wasRegisteredAt` stays correct across deregister / re-register cycles and slash
+///         challenges can still confirm what was approved at sealing time.
 contract ConditionVerifierRegistry is IConditionVerifierRegistry {
 
     // -------------------------------------------------------------------------
     // Types
     // -------------------------------------------------------------------------
 
-    struct VerifierInfo {
-        bool    active;
-        /// @dev extcodehash of the verifier contract at registration time.
-        ///      Used to detect proxy upgrades (§5.1 immutability requirement).
-        bytes32 codeHash;
-        /// @dev Human-readable description for off-chain tooling.
-        string  description;
-        /// @dev Block number when the verifier was registered.
-        uint256 registeredAtBlock;
-        /// @dev Block number when the verifier was deregistered (0 if still active).
-        uint256 deregisteredAtBlock;
+    struct Entry {
+        bool          active;
+        ConditionRole role;
+        ConditionKind kind;
+        /// @dev extcodehash of the contract when it was (last) registered.
+        bytes32       codeHash;
+        /// @dev VIEW only: contracts whose storage this one reads. May include itself.
+        ///      Every entry other than the contract itself must be registered in this registry.
+        address[]     stateDeps;
+        /// @dev Canonical name, the key used in deployed-contracts-<chain>.json.
+        string        name;
+        string        description;
+    }
+
+    /// @dev One active window. `toBlock == 0` means the window is still open.
+    struct Registration {
+        uint64 fromBlock;
+        uint64 toBlock;
     }
 
     // -------------------------------------------------------------------------
     // State
     // -------------------------------------------------------------------------
 
-    mapping(address => VerifierInfo) public verifiers;
-
-    /// @dev Ordered list of all verifier addresses ever registered.
-    address[] private _allVerifiers;
+    mapping(address => Entry) private _entries;
+    mapping(address => Registration[]) private _history;
+    /// @dev keccak256(name) → address, for canonical names and aliases alike.
+    mapping(bytes32 => address) private _byName;
+    /// @dev Every address ever registered, in first-registration order.
+    address[] private _all;
 
     address public committee;
 
@@ -58,17 +75,22 @@ contract ConditionVerifierRegistry is IConditionVerifierRegistry {
     // Events
     // -------------------------------------------------------------------------
 
-    event VerifierRegistered(
-        address indexed verifier,
+    /// @dev Carries the full entry so the registry can be rebuilt from logs alone.
+    event Registered(
+        address indexed addr,
+        ConditionRole role,
+        ConditionKind kind,
         bytes32 codeHash,
-        string  description,
+        address[] stateDeps,
+        string name,
+        string description,
         uint256 atBlock
     );
 
-    event VerifierDeregistered(
-        address indexed verifier,
-        uint256 atBlock
-    );
+    event Deregistered(address indexed addr, uint256 atBlock);
+
+    /// @dev Emitted for canonical names (on register) and for aliases.
+    event NameSet(bytes32 indexed nameHash, string name, address indexed addr);
 
     event CommitteeTransferred(address indexed oldCommittee, address indexed newCommittee);
 
@@ -94,61 +116,94 @@ contract ConditionVerifierRegistry is IConditionVerifierRegistry {
     // Committee — registration
     // -------------------------------------------------------------------------
 
-    /// @notice Register a new condition verifier contract.
+    /// @notice Register a condition or a dependency.
     ///
-    ///         The committee is responsible for confirming:
-    ///           1. The contract satisfies the IVerifier interface.
-    ///           2. The contract is non-upgradeable (no proxy pattern).
-    ///           3. The logic is deterministic and stateless.
+    ///         The committee is responsible for confirming that the contract is
+    ///         non-upgradeable and that `kind` / `stateDeps` describe what it actually reads.
+    ///         The registry can only enforce the shape: PURE has no dependencies, VIEW has at
+    ///         least one, and every dependency other than the contract itself is already
+    ///         registered (so its code hash is pinned as well).
     ///
-    ///         The bytecode hash is captured here to enable future integrity
-    ///         checks by processors at runtime.
-    ///
-    /// @param verifier     Address of the verifier contract.
-    /// @param description  Human-readable label (e.g. "Groth16 opening proof v1").
-    function register(address verifier, string calldata description) external onlyCommittee {
-        require(verifier != address(0), "ConditionVerifierRegistry: zero address");
-        require(!verifiers[verifier].active, "ConditionVerifierRegistry: already registered");
+    /// @param addr         Contract address. Must have code.
+    /// @param role         CONDITION or DEPENDENCY.
+    /// @param kind         PURE or VIEW.
+    /// @param stateDeps    VIEW only: the contracts whose storage `addr` reads.
+    /// @param name         Canonical name. Must not be held by another active entry.
+    /// @param description  Human-readable label for off-chain tooling.
+    function register(
+        address addr,
+        ConditionRole role,
+        ConditionKind kind,
+        address[] calldata stateDeps,
+        string calldata name,
+        string calldata description
+    ) external onlyCommittee {
+        require(addr != address(0), "ConditionVerifierRegistry: zero address");
+        require(!_entries[addr].active, "ConditionVerifierRegistry: already registered");
+        require(bytes(name).length != 0, "ConditionVerifierRegistry: empty name");
 
-        bytes32 codeHash;
-        assembly {
-            codeHash := extcodehash(verifier)
+        bytes32 codeHash = _codeHash(addr);
+        require(
+            codeHash != bytes32(0) && codeHash != keccak256(""),
+            "ConditionVerifierRegistry: no code at address"
+        );
+
+        if (kind == ConditionKind.PURE) {
+            require(stateDeps.length == 0, "ConditionVerifierRegistry: PURE has no state deps");
+        } else {
+            require(stateDeps.length != 0, "ConditionVerifierRegistry: VIEW needs state deps");
         }
-        require(codeHash != bytes32(0), "ConditionVerifierRegistry: no code at address");
-
-        if (verifiers[verifier].registeredAtBlock == 0) {
-            // First time this address is registered — add to enumeration list.
-            _allVerifiers.push(verifier);
+        for (uint256 i = 0; i < stateDeps.length; ++i) {
+            address dep = stateDeps[i];
+            require(dep != address(0), "ConditionVerifierRegistry: zero dep");
+            require(
+                dep == addr || _entries[dep].active,
+                "ConditionVerifierRegistry: dep not registered"
+            );
+            for (uint256 j = 0; j < i; ++j) {
+                require(stateDeps[j] != dep, "ConditionVerifierRegistry: duplicate dep");
+            }
         }
 
-        verifiers[verifier] = VerifierInfo({
-            active:              true,
-            codeHash:            codeHash,
-            description:         description,
-            registeredAtBlock:   block.number,
-            deregisteredAtBlock: 0
-        });
+        _claimName(name, addr);
 
-        emit VerifierRegistered(verifier, codeHash, description, block.number);
+        if (_history[addr].length == 0) {
+            _all.push(addr);
+        }
+        _history[addr].push(Registration({fromBlock: uint64(block.number), toBlock: 0}));
+
+        Entry storage e = _entries[addr];
+        e.active      = true;
+        e.role        = role;
+        e.kind        = kind;
+        e.codeHash    = codeHash;
+        e.stateDeps   = stateDeps;
+        e.name        = name;
+        e.description = description;
+
+        emit Registered(addr, role, kind, codeHash, stateDeps, name, description, block.number);
     }
 
-    /// @notice Deregister a verifier.
+    /// @notice Deregister an entry. The record and its history are kept; the entry may be
+    ///         registered again later, which opens a new window.
     ///
-    ///         Sets `active = false` but preserves the record so that:
-    ///           • Historical proofs referencing the verifier remain auditable.
-    ///           • Slashing challenges submitted after deregistration can still
-    ///             confirm the verifier was approved at sealing time.
-    ///
-    ///         A deregistered verifier MAY be re-registered (e.g. after a
-    ///         redeployment with the same logic to a new address), which will
-    ///         update the record with the new registration block and code hash.
-    function deregister(address verifier) external onlyCommittee {
-        require(verifiers[verifier].active, "ConditionVerifierRegistry: not active");
+    ///         Deregistering a dependency does not cascade, but every condition that lists it
+    ///         as a state dependency fails `verifyIntegrity` from then on.
+    function deregister(address addr) external onlyCommittee {
+        require(_entries[addr].active, "ConditionVerifierRegistry: not active");
 
-        verifiers[verifier].active              = false;
-        verifiers[verifier].deregisteredAtBlock = block.number;
+        _entries[addr].active = false;
+        Registration[] storage h = _history[addr];
+        h[h.length - 1].toBlock = uint64(block.number);
 
-        emit VerifierDeregistered(verifier, block.number);
+        emit Deregistered(addr, block.number);
+    }
+
+    /// @notice Point an extra name at an active entry, e.g. ZKPassportAgeProof → ZKPassportProof.
+    function setAlias(string calldata name, address addr) external onlyCommittee {
+        require(bytes(name).length != 0, "ConditionVerifierRegistry: empty name");
+        require(_entries[addr].active, "ConditionVerifierRegistry: not active");
+        _claimName(name, addr);
     }
 
     // -------------------------------------------------------------------------
@@ -162,75 +217,149 @@ contract ConditionVerifierRegistry is IConditionVerifierRegistry {
     }
 
     // -------------------------------------------------------------------------
-    // View helpers
+    // Views — IConditionVerifierRegistry
     // -------------------------------------------------------------------------
 
     /// @inheritdoc IConditionVerifierRegistry
     function isRegistered(address verifier) external view override returns (bool) {
-        return verifiers[verifier].active;
+        Entry storage e = _entries[verifier];
+        return e.active && e.role == ConditionRole.CONDITION;
     }
 
-    /// @notice Returns true if the verifier is active AND its live bytecode
-    ///         still matches the hash captured at registration.
+    /// @notice True if the entry is active, its live code matches the registered hash, and
+    ///         every state dependency is still active with unchanged code.
     ///
-    ///         Processors MUST call this before executing any proof-chain step
-    ///         (§5.5).  A false return means the contract bytecode has changed
-    ///         — indicating a proxy upgrade — and the processor should refuse
-    ///         to use the verifier and report the discrepancy.
+    ///         Processors MUST call this before trusting a proof-chain step (§5.5). A false
+    ///         return means some code changed underneath (an upgrade proxy) or a dependency was
+    ///         withdrawn; the processor should refuse the step and report it.
     /// @inheritdoc IConditionVerifierRegistry
     function verifyIntegrity(address verifier) external view override returns (bool) {
-        VerifierInfo storage info = verifiers[verifier];
-        if (!info.active) return false;
+        Entry storage e = _entries[verifier];
+        if (!e.active || _codeHash(verifier) != e.codeHash) return false;
 
-        bytes32 liveHash;
-        assembly {
-            liveHash := extcodehash(verifier)
+        address[] storage deps = e.stateDeps;
+        for (uint256 i = 0; i < deps.length; ++i) {
+            address dep = deps[i];
+            if (dep == verifier) continue;
+            Entry storage d = _entries[dep];
+            if (!d.active || _codeHash(dep) != d.codeHash) return false;
         }
-        return liveHash == info.codeHash;
-    }
-
-    /// @notice Returns the stored code hash for a verifier (active or not).
-    function getCodeHash(address verifier) external view returns (bytes32) {
-        return verifiers[verifier].codeHash;
-    }
-
-    function getVerifierInfo(address verifier) external view returns (VerifierInfo memory) {
-        return verifiers[verifier];
-    }
-
-    /// @notice Returns all verifier addresses ever registered (including deregistered).
-    ///         Use `isRegistered` to filter to the current active set.
-    function getAllVerifiers() external view returns (address[] memory) {
-        return _allVerifiers;
-    }
-
-    /// @notice Returns only currently active verifier addresses.
-    function getActiveVerifiers() external view returns (address[] memory) {
-        uint256 count = 0;
-        for (uint256 i = 0; i < _allVerifiers.length; ) {
-            if (verifiers[_allVerifiers[i]].active) ++count;
-            unchecked { ++i; }
-        }
-        address[] memory result = new address[](count);
-        uint256 j = 0;
-        for (uint256 i = 0; i < _allVerifiers.length; ) {
-            if (verifiers[_allVerifiers[i]].active) {
-                result[j] = _allVerifiers[i];
-                unchecked { ++j; }
-            }
-            unchecked { ++i; }
-        }
-        return result;
-    }
-
-    /// @notice Returns whether a verifier was approved at a specific block height.
-    ///         Useful for off-chain tooling to confirm a seal used a valid
-    ///         verifier at the time of sealing.
-    function wasRegisteredAt(address verifier, uint256 blockNumber) external view returns (bool) {
-        VerifierInfo storage info = verifiers[verifier];
-        if (info.registeredAtBlock == 0) return false;
-        if (blockNumber < info.registeredAtBlock) return false;
-        if (info.deregisteredAtBlock != 0 && blockNumber >= info.deregisteredAtBlock) return false;
         return true;
+    }
+
+    /// @inheritdoc IConditionVerifierRegistry
+    function getKind(address addr) external view override returns (ConditionKind) {
+        return _entries[addr].kind;
+    }
+
+    /// @inheritdoc IConditionVerifierRegistry
+    function getStateDeps(address addr) external view override returns (address[] memory) {
+        return _entries[addr].stateDeps;
+    }
+
+    // -------------------------------------------------------------------------
+    // Views — entries
+    // -------------------------------------------------------------------------
+
+    function isActive(address addr) external view returns (bool) {
+        return _entries[addr].active;
+    }
+
+    /// @notice True if the entry reads chain state, i.e. a processor has to sync it.
+    function isView(address addr) external view returns (bool) {
+        return _entries[addr].kind == ConditionKind.VIEW;
+    }
+
+    function getRole(address addr) external view returns (ConditionRole) {
+        return _entries[addr].role;
+    }
+
+    function getCodeHash(address addr) external view returns (bytes32) {
+        return _entries[addr].codeHash;
+    }
+
+    /// @notice The full entry, active or not.
+    function getEntry(address addr) external view returns (Entry memory) {
+        return _entries[addr];
+    }
+
+    /// @notice The address a canonical name or alias points to (zero if never assigned).
+    ///         The entry may have been deregistered since; check `isActive`.
+    function addressOf(string calldata name) external view returns (address) {
+        return _byName[keccak256(bytes(name))];
+    }
+
+    function getHistory(address addr) external view returns (Registration[] memory) {
+        return _history[addr];
+    }
+
+    /// @notice Whether `addr` was active at `blockNumber`, across all of its windows.
+    function wasRegisteredAt(address addr, uint256 blockNumber) external view returns (bool) {
+        Registration[] storage h = _history[addr];
+        for (uint256 i = 0; i < h.length; ++i) {
+            if (blockNumber < h[i].fromBlock) continue;
+            if (h[i].toBlock == 0 || blockNumber < h[i].toBlock) return true;
+        }
+        return false;
+    }
+
+    /// @notice Every address ever registered, including deregistered ones.
+    function getAllEntries() external view returns (address[] memory) {
+        return _all;
+    }
+
+    /// @notice Every active address, whatever its role.
+    function getActiveEntries() external view returns (address[] memory) {
+        return _filterActive(false, ConditionRole.CONDITION);
+    }
+
+    /// @notice Active addresses with the given role: CONDITION for the valid unseal
+    ///         conditions, DEPENDENCY for what has to be loaded alongside them.
+    function getActiveByRole(ConditionRole role) external view returns (address[] memory) {
+        return _filterActive(true, role);
+    }
+
+    // -------------------------------------------------------------------------
+    // Internal
+    // -------------------------------------------------------------------------
+
+    /// @dev A name may move to a new address only when its current holder is inactive, so a
+    ///      redeployment can take over its predecessor's name but never an entry in use.
+    function _claimName(string calldata name, address addr) private {
+        bytes32 h = keccak256(bytes(name));
+        address holder = _byName[h];
+        require(
+            holder == address(0) || holder == addr || !_entries[holder].active,
+            "ConditionVerifierRegistry: name taken"
+        );
+        _byName[h] = addr;
+        emit NameSet(h, name, addr);
+    }
+
+    function _filterActive(bool byRole, ConditionRole role)
+        private
+        view
+        returns (address[] memory result)
+    {
+        uint256 count = 0;
+        for (uint256 i = 0; i < _all.length; ++i) {
+            if (_matches(_all[i], byRole, role)) ++count;
+        }
+        result = new address[](count);
+        uint256 j = 0;
+        for (uint256 i = 0; i < _all.length; ++i) {
+            if (_matches(_all[i], byRole, role)) result[j++] = _all[i];
+        }
+    }
+
+    function _matches(address addr, bool byRole, ConditionRole role) private view returns (bool) {
+        Entry storage e = _entries[addr];
+        return e.active && (!byRole || e.role == role);
+    }
+
+    function _codeHash(address addr) private view returns (bytes32 h) {
+        assembly {
+            h := extcodehash(addr)
+        }
     }
 }
