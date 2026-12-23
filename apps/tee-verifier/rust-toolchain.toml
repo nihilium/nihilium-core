@@ -1,0 +1,6 @@
+[toolchain]
+# Exact pin: part of the measured build (spec §9). Bump together with the builder image digest.
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-linux-musl"]

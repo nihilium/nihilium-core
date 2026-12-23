@@ -22,6 +22,8 @@ import {
   ZeroAddress,
   Contract,
   ContractTransactionResponse,
+  getAddress,
+  isAddress,
 } from "ethers";
 import { keyId as computeKeyId, isValidKey, proveKeyPossession, REGISTRY_KEY_TYPE } from "./keys";
 import { deriveKeypair, deriveSigningPublicKey } from "@nihilium/zkp-circuits";
@@ -148,11 +150,33 @@ export class DatastreamClient {
    */
   async register(): Promise<void> {
     this._requireInit();
+    const { gracePeriodSeconds, metadata, datastreamContract } = this.config;
+    if (!isAddress(datastreamContract) || datastreamContract === ZeroAddress) {
+      throw new Error("DatastreamClient: datastreamContract (the IDataStream address to register) is not set");
+    }
     if (await this.contract.isActiveOperator(this._address) as boolean) {
+      // Idempotent only for the same contract: an operator holds exactly one, and the
+      // registry has no way to change it, so a different configured contract is an error
+      // rather than something to silently ignore.
+      const [registered] = await this.contract.getDatastreamInfo(this._address) as [string];
+      if (getAddress(registered) !== getAddress(datastreamContract)) {
+        throw new Error(
+          `DatastreamClient: operator ${this._address} is already registered with datastream contract ` +
+          `${registered}, not the configured ${datastreamContract}. An operator holds one contract; ` +
+          `register a different contract from a different operator account.`
+        );
+      }
       this._registered = true;
       return;
     }
-    const { gracePeriodSeconds, metadata, datastreamContract } = this.config;
+    if (await this.contract.contractRegistered(datastreamContract) as boolean) {
+      throw new Error(
+        `DatastreamClient: datastream contract ${datastreamContract} is already registered by another operator`
+      );
+    }
+    if ((await this.provider.getCode(datastreamContract)) === "0x") {
+      throw new Error(`DatastreamClient: no contract code at ${datastreamContract}`);
+    }
     const tx: ContractTransactionResponse = await this.contract.register(
       datastreamContract,
       BigInt(gracePeriodSeconds),

@@ -1,0 +1,6 @@
+/target
+/vendor
+/contracts/out
+/contracts/cache
+/dist
+/xtask/target

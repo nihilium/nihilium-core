@@ -69,19 +69,22 @@ async function loadRegistryStakeRows(includeInactive: boolean): Promise<Registry
     skipReasons.push("processor (set valid PROCESSOR_REGISTRY_ADDRESS and PROCESSOR_PRIVATE_KEY)");
   }
 
-  if (isAddress(datastreamAddress) && isHexPrivateKey(process.env.DATASTREAM_PRIVATE_KEY)) {
-    const signer = new Wallet(process.env.DATASTREAM_PRIVATE_KEY!, provider);
-    const datastreamContract = new Contract(datastreamAddress, datastreamRegistryAbi, signer);
+  // The DatastreamRegistry enumerates its operators, so listing it is read-only and
+  // needs no key: only the registry address (built in per chain, or overridden).
+  let datastreamListed = false;
+  if (isAddress(datastreamAddress) && datastreamAddress !== ZeroAddress) {
+    const datastreamContract = new Contract(datastreamAddress, datastreamRegistryAbi, provider);
     rows.push(...await loadDatastreamRows(datastreamContract, includeInactive));
+    datastreamListed = true;
   } else {
-    skipReasons.push("datastream (set valid DATASTREAM_REGISTRY_ADDRESS and DATASTREAM_PRIVATE_KEY)");
+    skipReasons.push(`datastream (no DatastreamRegistry for chain ${chainId}; set DATASTREAM_REGISTRY_ADDRESS)`);
   }
 
-  if (rows.length === 0) {
-    throw new Error(`No valid registry credentials configured; skipped: ${skipReasons.join(", ")}.`);
+  if (rows.length === 0 && !datastreamListed) {
+    throw new Error(`No registry could be listed; skipped: ${skipReasons.join(", ")}.`);
   }
   if (skipReasons.length > 0) {
-    printInfo(`Skipping ${skipReasons.join(" and ")} due to invalid placeholder values.`);
+    printInfo(`Skipping ${skipReasons.join(" and ")}.`);
   }
 
   return rows;
@@ -139,7 +142,7 @@ async function loadDatastreamRows(contract: Contract, includeInactive: boolean):
 
   for (const operator of operators) {
     const info = await contract.getDatastreamInfo(operator) as DatastreamInfoTuple;
-    const [, gracePeriodSeconds, pendingGracePeriodSeconds, , active, metadata] = info;
+    const [streamContract, gracePeriodSeconds, pendingGracePeriodSeconds, , active, metadata] = info;
     if (!includeInactive && !active) continue;
 
     for (const token of tokens) {
@@ -151,6 +154,7 @@ async function loadDatastreamRows(contract: Contract, includeInactive: boolean):
       rows.push({
         kind: "Datastream",
         address: operator,
+        contract: streamContract,
         name: metadata[0],
         active,
         gracePeriodSeconds,

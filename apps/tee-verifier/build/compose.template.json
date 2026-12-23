@@ -1,0 +1,17 @@
+{
+  "manifest_version": 2,
+  "name": "cpv2-tee-verifier",
+  "runner": "docker-compose",
+  "docker_compose_file": "services:\n  verifier:\n    image: {{IMAGE}}\n    restart: always\n    ports:\n      - \"8080:8080\"\n    volumes:\n      - /var/run/dstack.sock:/var/run/dstack.sock\n    environment:\n      - EXEC_RPC_URL=${EXEC_RPC_URL}\n      - LISTEN_ADDR=0.0.0.0:8080\n",
+  "kms_enabled": false,
+  "gateway_enabled": false,
+  "local_key_provider_enabled": false,
+  "public_logs": true,
+  "public_sysinfo": true,
+  "public_tcbinfo": true,
+  "allowed_envs": [
+    "EXEC_RPC_URL"
+  ],
+  "no_instance_id": false,
+  "secure_time": true
+}

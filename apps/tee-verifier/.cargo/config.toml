@@ -1,0 +1,4 @@
+# Developer convenience only. The measured build's configuration is
+# build/cargo-config.toml, applied inside the pinned builder container.
+[alias]
+xtask = "run --quiet --manifest-path xtask/Cargo.toml --"

@@ -1,0 +1,24 @@
+[package]
+name = "tee-header"
+description = "Verified finalized execution headers: HeaderSource, EIP-2935 ancestry, light client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tee-policy.workspace = true
+tee-proofdb.workspace = true
+helios-consensus-core.workspace = true
+tree_hash.workspace = true
+httpdate.workspace = true
+ureq.workspace = true
+serde.workspace = true
+alloy-primitives.workspace = true
+alloy-consensus.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tee-policy = { workspace = true, features = ["sepolia"] }

@@ -478,6 +478,8 @@ export function printGeneratedHEKeys(
 export interface RegistryStakeListRow {
   kind: "Processor" | "Datastream";
   address: string;
+  /** For a datastream: the IDataStream contract the operator registered. */
+  contract?: string;
   name: string;
   active: boolean;
   gracePeriodSeconds: bigint;
@@ -498,6 +500,7 @@ export function printRegistryStakeList(rows: RegistryStakeListRow[]): void {
     head: [
       chalk.cyan("Type"),
       chalk.cyan("Address"),
+      chalk.cyan("Contract"),
       chalk.cyan("Name"),
       chalk.cyan("State"),
       chalk.cyan("Grace"),
@@ -522,6 +525,7 @@ export function printRegistryStakeList(rows: RegistryStakeListRow[]): void {
     t.push([
       r.kind,
       shortHex(r.address, 8),
+      r.contract ? shortHex(r.contract, 8) : chalk.dim("—"),
       r.name || chalk.dim("—"),
       state,
       formatDuration(r.gracePeriodSeconds),

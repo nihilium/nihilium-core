@@ -168,6 +168,7 @@ packages/.DS_Store
 apps/datastream-server/.env.ganance
 nihilium_whitepaper_v0_5.txt
 nihilium_whitepaper_v0_5.md
+nihilium_whitepaper_v0_6.md
 # Processor/registry key material must never be committed
 apps/registry-manager/.env.processor*
 packages/zkp-circuits/dist-browser-temp/

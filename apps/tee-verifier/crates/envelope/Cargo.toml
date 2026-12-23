@@ -1,0 +1,31 @@
+[package]
+name = "tee-envelope"
+description = "Attested response envelope (spec §7): EIP-712 Envelope, payload ABI types, signer/verifier and the axum middleware"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# The axum middleware/router. Clients only need the types and `verify`.
+server = ["dep:axum", "dep:tokio", "dep:form_urlencoded"]
+
+[dependencies]
+tee-attest.workspace = true
+alloy-primitives = { workspace = true, features = ["k256"] }
+alloy-sol-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+k256.workspace = true
+getrandom.workspace = true
+axum = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+form_urlencoded = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio.workspace = true
+tower.workspace = true
+axum.workspace = true

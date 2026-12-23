@@ -1,0 +1,17 @@
+[package]
+name = "tee-attest"
+description = "Attester trait (dstack TDX + mock), report_data layout, TD quote parsing, RTMR3 replay, imageId"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+alloy-primitives.workspace = true
+alloy-sol-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sha2 = "0.10"
+hex = "0.4"

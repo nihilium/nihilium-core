@@ -1,0 +1,17 @@
+[package]
+name = "tee-policy"
+description = "Measured, compiled-in policy configuration (spec §4) and policy_hash"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["sepolia"]
+sepolia = []
+
+[dependencies]
+alloy-primitives.workspace = true
+alloy-sol-types.workspace = true
+webpki-roots.workspace = true

@@ -1,0 +1,30 @@
+# ImageRegistry (shipped) + test fixtures. Mirrors packages/registry/foundry.toml.
+#
+# Test-only remappings reach into packages/ so the Rust integration tests can deploy
+# the real ChainedProofV2 / ConditionVerifierRegistry / verifiers on anvil. Nothing
+# under src/ may import them.
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+cache_path = "cache"
+libs = ["../../../node_modules", "../../../packages/registry/lib"]
+solc_version = "0.8.30"
+evm_version = "prague"
+via_ir = true
+optimizer = true
+optimizer_runs = 200
+allow_paths = ["../../../packages/core/contracts", "../../../packages/registry/contracts/src"]
+remappings = [
+    "forge-std/=../../../packages/registry/lib/forge-std/src/",
+    "@openzeppelin/=../../../node_modules/@openzeppelin/",
+    "@nihilium/core/=../../../packages/core/",
+    "@nihilium/registry/=../../../packages/registry/contracts/src/",
+]
+
+[fmt]
+line_length = 100
+
+[lint]
+lint_on_build = false

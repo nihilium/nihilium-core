@@ -1,0 +1,84 @@
+# Standalone workspace: deliberately NOT a member of the repository root workspace,
+# so its Cargo.lock, toolchain and vendored sources are exactly what the measured
+# image is built from.
+[workspace]
+resolver = "3"
+# Release tooling is its own workspace: its dependencies (dstack-mr, ...) stay out of
+# this lockfile and the vendored tree the image is built from.
+exclude = ["xtask"]
+members = [
+    "crates/policy",
+    "crates/abi",
+    "crates/proofdb",
+    "crates/header",
+    "crates/evaluator",
+    "crates/attest",
+    "crates/envelope",
+    "bin/tee-service",
+    "crates/client-verifier",
+    "tests/integration",
+]
+
+[workspace.package]
+version = "2.3.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+tee-policy = { path = "crates/policy" }
+tee-abi = { path = "crates/abi" }
+tee-proofdb = { path = "crates/proofdb" }
+tee-header = { path = "crates/header" }
+tee-evaluator = { path = "crates/evaluator" }
+tee-attest = { path = "crates/attest" }
+tee-envelope = { path = "crates/envelope" }
+tee-service = { path = "bin/tee-service" }
+tee-client-verifier = { path = "crates/client-verifier" }
+
+alloy-primitives = { version = "1.8", default-features = false, features = ["std", "serde", "rlp"] }
+alloy-sol-types = { version = "1.8", default-features = false, features = ["std", "eip712-serde"] }
+alloy-rlp = { version = "0.3", default-features = false, features = ["std", "derive"] }
+alloy-trie = { version = "0.9", default-features = false, features = ["std", "ethereum"] }
+alloy-consensus = { version = "2.8", default-features = false, features = ["std", "serde"] }
+alloy-rpc-types-eth = { version = "2.8", default-features = false, features = ["std", "serde"] }
+# No C/asm backends: BLS12-381 via arkworks, secp256k1 via k256, no c-kzg (spec §9).
+revm = { version = "43.0.3", default-features = false, features = [
+    "std",
+    "optional_balance_check",
+    "optional_no_base_fee",
+    "optional_block_gas_limit",
+    "optional_eip3607",
+    "memory_limit",
+] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+# Light-client verification only (pure functions; we bring our own networking).
+# Pinned by git revision: not published on crates.io under this name.
+helios-consensus-core = { git = "https://github.com/a16z/helios", rev = "088f19ee9066dc5993a8fd1f7f9df38108c911d4" }
+tree_hash = "0.10"
+httpdate = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+getrandom = { version = "0.3", features = ["std"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+tower = { version = "0.5", features = ["util"] }
+form_urlencoded = "1"
+# Client side only (never linked into the image). Pure-Rust crypto backend.
+dcap-qvl = { version = "0.7.1", default-features = false, features = ["std", "rustcrypto", "default-x509"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+debug = 0
+strip = "symbols"
+incremental = false
+opt-level = 3

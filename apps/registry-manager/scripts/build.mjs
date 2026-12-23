@@ -11,7 +11,7 @@
 // preserves at the top of the output, so no banner is added here.
 
 import { build } from "esbuild";
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,6 +33,13 @@ await build({
   legalComments: "none",
   logLevel: "info",
 });
+
+// @nihilium/crypto-rs's node glue loads its wasm from `${__dirname}/nihilium_crypto_bg.wasm`,
+// and inside the bundle __dirname is dist/: ship the binary beside cli.js (dist/ is in `files`).
+copyFileSync(
+  resolve(root, "../../packages/crypto-rs/pkg-node/nihilium_crypto_bg.wasm"),
+  resolve(dirname(outfile), "nihilium_crypto_bg.wasm"),
+);
 
 // Make the bundle directly executable so the `bin` entry works without a wrapper.
 chmodSync(outfile, 0o755);

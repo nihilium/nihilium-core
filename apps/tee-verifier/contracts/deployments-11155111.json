@@ -1,0 +1,13 @@
+{
+  "ImageRegistry": {
+    "address": "0x6988158332002f14a00E0431349710433a805757",
+    "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+    "tx": "0x8b1bfa684ad7be2182fab49f78c2895490b71a662ec871bcf685e8816c683d12",
+    "block": 12343813,
+    "codehash": "0xe5e2113c876210b6d470667f53570b73ffe80ca471a18dd49a380161354cf287",
+    "governance": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+    "guardian": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+    "delaySeconds": 86400,
+    "note": "Deployed with forge create and an explicit gas limit (node estimate +20%; 4.97M used). The deployer holds no role; DELAY is immutable. Verified on Etherscan."
+  }
+}

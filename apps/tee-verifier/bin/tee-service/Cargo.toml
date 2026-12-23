@@ -1,0 +1,32 @@
+[package]
+name = "tee-service"
+description = "In-TEE ChainedProofV2 verifier service: /status, /attestation, image self-check, key-release hook"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Development builds only: allows ATTESTER=mock and a policy with undeployed contracts.
+# A `dev` binary is a different image (different MRTD/RTMRs) and is never registered.
+dev = []
+
+[dependencies]
+tee-policy.workspace = true
+tee-proofdb.workspace = true
+tee-header.workspace = true
+tee-evaluator.workspace = true
+tee-attest.workspace = true
+tee-envelope = { workspace = true, features = ["server"] }
+alloy-primitives.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+serde_json.workspace = true

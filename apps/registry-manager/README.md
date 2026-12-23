@@ -55,7 +55,7 @@ All configuration is via environment variables, loaded from `.env` in the curren
 | `DATASTREAM_PRIVATE_KEY` | datastream cmds | |
 | `DATASTREAM_SIGNING_PRIVATE_KEYS` | datastream cmds | Signing key secret(s) (0x-hex, ≥16 bytes), comma-separated |
 | `DATASTREAM_REGISTRY_ADDRESS` | datastream cmds | Deployed `DatastreamRegistry` contract address |
-| `DATASTREAM_CONTRACT_ADDRESS` | datastream register | Your deployed `IDataStream` contract |
+| `DATASTREAM_CONTRACT_ADDRESS` | datastream register only | Your deployed `IDataStream` contract |
 | `DATASTREAM_NAME` | optional | |
 | `DATASTREAM_DESCRIPTION` | optional | |
 | `DATASTREAM_URL` | optional | |
@@ -159,8 +159,16 @@ Mirrors the processor commands, with one addition:
 datastream register
     Requires DATASTREAM_CONTRACT_ADDRESS to be set — this is the
     address of your deployed IDataStream contract that the operator
-    entry points to.
+    entry points to. An operator holds exactly one contract, and a
+    contract can belong to one operator only: re-running with the same
+    contract is a no-op, while a different contract, a contract another
+    operator already registered, or an address without code is refused
+    before any transaction is sent.
 ```
+
+The other datastream commands read the operator's contract from the chain and
+do not need DATASTREAM_CONTRACT_ADDRESS. `list` enumerates every registered
+datastream (with its contract) read-only, without DATASTREAM_PRIVATE_KEY.
 
 All other `datastream` subcommands (`status`, `keys list`, `keys deactivate`,
 `stake list/add/signal/finalize`) work identically to their processor counterparts.

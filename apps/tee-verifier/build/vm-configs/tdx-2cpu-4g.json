@@ -1,0 +1,10 @@
+{
+  "cpu_count": 2,
+  "memory_size": 4294967296,
+  "pci_hole64_size": 0,
+  "hugepages": false,
+  "num_gpus": 0,
+  "num_nvswitches": 0,
+  "hotplug_off": true,
+  "host_share_mode": ""
+}

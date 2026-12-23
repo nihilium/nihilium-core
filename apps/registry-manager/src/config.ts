@@ -17,6 +17,7 @@ dotenv.config();
 import type { ProcessorConfig } from "@nihilium/registry";
 import type { DatastreamConfig } from "@nihilium/registry";
 import { registryContracts } from "@nihilium/registry";
+import { ZeroAddress, getAddress, isAddress } from "ethers";
 
 function requireEnv(name: string): string {
   const v = process.env[name];
@@ -94,7 +95,12 @@ export function getProcessorConfig(): ProcessorConfig {
 // Datastream config
 // ---------------------------------------------------------------------------
 
-export function getDatastreamConfig(): DatastreamConfig {
+/**
+ * @param opts.requireContract  `register` needs DATASTREAM_CONTRACT_ADDRESS (the
+ *   IDataStream to register); every other command reads it from the chain, so it
+ *   may be left unset (ZeroAddress) there.
+ */
+export function getDatastreamConfig(opts: { requireContract?: boolean } = {}): DatastreamConfig {
   const chainId = getChainId();
 
   const contractAddress =
@@ -108,12 +114,22 @@ export function getDatastreamConfig(): DatastreamConfig {
     );
   }
 
+  const rawStream = opts.requireContract
+    ? requireEnv("DATASTREAM_CONTRACT_ADDRESS")
+    : opt("DATASTREAM_CONTRACT_ADDRESS", ZeroAddress);
+  if (!isAddress(rawStream)) {
+    throw new Error(`DATASTREAM_CONTRACT_ADDRESS is not a valid address: ${rawStream}`);
+  }
+  if (opts.requireContract && rawStream === ZeroAddress) {
+    throw new Error("DATASTREAM_CONTRACT_ADDRESS must be the IDataStream contract to register");
+  }
+
   return {
     ethPrivateKey:      requireEnv("DATASTREAM_PRIVATE_KEY"),
     signingPrivateKeys: splitKeys(opt("DATASTREAM_SIGNING_PRIVATE_KEYS")),
     rpcEndpoint:        getRpcUrl(),
     contractAddress,
-    datastreamContract: requireEnv("DATASTREAM_CONTRACT_ADDRESS"),
+    datastreamContract: getAddress(rawStream),
     gracePeriodSeconds: parseInt(opt("DATASTREAM_GRACE_PERIOD_SECONDS", "43200"), 10),
     metadata: {
       name:        opt("DATASTREAM_NAME", "Unnamed Datastream"),

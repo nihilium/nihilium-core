@@ -116,6 +116,19 @@ async function main() {
     }
     console.log("DatastreamClient: register + 2 signing keys + idempotent re-add: ok");
 
+    // Re-registering the same contract is a no-op; a different one is refused, not ignored.
+    await dc.register();
+    const otherStream = await deploy("ProcessorRegistryPoK.t.sol/MockDataStream.json", deployer);
+    const dsCfg = { rpcEndpoint: RPC, contractAddress: datastreamRegistry, metadata, gracePeriodSeconds: 3600, signingPrivateKeys: [] };
+    const mismatch = new DatastreamClient({ ...dsCfg, ethPrivateKey: OPERATOR, datastreamContract: otherStream });
+    await mismatch.init();
+    await assert.rejects(mismatch.register(), /already registered with datastream contract/);
+    // A contract taken by one operator cannot be claimed by another (checked before sending).
+    const taker = new DatastreamClient({ ...dsCfg, ethPrivateKey: PROCESSOR, datastreamContract: stream });
+    await taker.init();
+    await assert.rejects(taker.register(), /already registered by another operator/);
+    console.log("DatastreamClient: contract mismatch and taken-contract errors: ok");
+
     // ---------------------------------------------------------------- condition verifiers
     const startBlock = await provider.getBlockNumber();
     const conditionCommittee = new Wallet(CONDITION_COMMITTEE).address;

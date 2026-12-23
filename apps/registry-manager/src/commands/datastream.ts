@@ -88,9 +88,9 @@ const statusCmd = {
 
 const registerCmd = {
   command:  "register",
-  describe: "Register this datastream operator and upload all configured keys (idempotent)",
+  describe: "Register DATASTREAM_CONTRACT_ADDRESS under this operator and upload all configured keys (idempotent for the same contract)",
   handler:  async () => {
-    const cfg = getDatastreamConfig();
+    const cfg = getDatastreamConfig({ requireContract: true });
     const stop = printSpinner("Registering datastream…");
     try {
       await lib.registerDatastream(cfg);

@@ -1,0 +1,29 @@
+[package]
+name = "xtask"
+description = "Reproducible release pipeline: vendor, build, OCI, compose, measure, manifest, release, verify-release, checkpoint, propose-calldata"
+version = "2.3.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+# Separate workspace (see the app's Cargo.toml `exclude`).
+[workspace]
+
+[dependencies]
+tee-policy = { path = "../crates/policy" }
+tee-attest = { path = "../crates/attest" }
+# Measurement of dstack OS images (MRTD, RTMR0-2), pinned by revision.
+dstack-mr = { git = "https://github.com/Dstack-TEE/dstack", rev = "3e0578294c0e83692e7007ec36c3627571be2d1c" }
+dstack-types = { git = "https://github.com/Dstack-TEE/dstack", rev = "3e0578294c0e83692e7007ec36c3627571be2d1c" }
+alloy-primitives = { version = "1.8", features = ["serde"] }
+alloy-sol-types = "1.8"
+sha2 = "0.10"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3.6", features = ["json"] }
+anyhow = "1"
+
+[profile.dev]
+opt-level = 1
