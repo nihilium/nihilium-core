@@ -1,8 +1,8 @@
 /**
- * ZKPassport signal commitments, published as `@nihilium/client-sdk/zkpassport`.
+ * ZKPassport signal commitments, published as `@nihilium-pq/client-sdk/zkpassport`.
  *
  * This is the layer that knows ZKPassport's own commitment formats, which is why it lives here and
- * not in @nihilium/core: core's ZKPassportModule marshals proofs and owns the merkle tree, but
+ * not in @nihilium-pq/core: core's ZKPassportModule marshals proofs and owns the merkle tree, but
  * takes the commitment material as an input so it needs no ZKPassport dependency. Same split as
  * ZKEmail, whose hashEmailAddress lives in its scenario rather than in core.
  *

@@ -23,7 +23,8 @@ use tee_evaluator::{Evaluator, ImageGate};
 use tee_header::{HeaderSource, LightClient, StartError};
 use tee_proofdb::HttpRpc;
 use tee_service::selfcheck::{SelfCheck, SelfCheckConfig};
-use tee_service::{App, Chain, NoKeyRelease, SyncingChain, router, source_commit};
+use tee_service::key_release::KeyRelease;
+use tee_service::{App, Chain, KeyReleaseModule, NoKeyRelease, SyncingChain, router, source_commit};
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt().with_ansi(false).with_target(false).init();
@@ -46,6 +47,18 @@ fn attester() -> Result<Arc<dyn Attester>, String> {
         .ok_or_else(|| "dstack guest agent socket not found".into())
 }
 
+/// Key release is served by `dev` builds only, with key material drawn at boot: a restart
+/// loses it, and every package issued before with it. A release image serves no key routes
+/// until the enclave can recover its keys across restarts.
+fn key_release_module(policy: Arc<tee_policy::PolicyConfig>) -> Box<dyn KeyReleaseModule> {
+    if cfg!(feature = "dev") {
+        tracing::warn!("DEV BUILD: key release with keys that do not survive a restart");
+        Box::new(KeyRelease::ephemeral(policy))
+    } else {
+        Box::new(NoKeyRelease)
+    }
+}
+
 fn run() -> Result<(), String> {
     let rpc_url = std::env::var("EXEC_RPC_URL").map_err(|_| "EXEC_RPC_URL is required")?;
     let listen: SocketAddr = std::env::var("LISTEN_ADDR")
@@ -54,6 +67,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("LISTEN_ADDR: {e}"))?;
 
     let policy = Arc::new(tee_policy::active().clone());
+    let key_release = key_release_module(policy.clone());
     let problems = policy.release_problems();
     if !problems.is_empty() {
         if cfg!(feature = "dev") {
@@ -117,7 +131,7 @@ fn run() -> Result<(), String> {
         let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("bind {listen}: {e}"))?;
         tracing::info!(%listen, "serving");
         let fatal = tokio::task::spawn_blocking(move || fatal_rx.recv().ok());
-        let app_router = router(app, envelope, &NoKeyRelease);
+        let app_router = router(app, envelope, key_release.as_ref());
         tokio::select! {
             r = axum::serve(listener, app_router) => r.map_err(|e| e.to_string()),
             f = fatal => Err(f.ok().flatten().unwrap_or_else(|| "chain thread exited".into())),

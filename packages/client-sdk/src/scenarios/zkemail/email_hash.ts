@@ -1,4 +1,4 @@
-import * as nhsdk from "@nihilium/core";
+import * as nhsdk from "@nihilium-pq/core";
 
 /** The circuit packs the sender address into 9 limbs of 31 bytes (MAX_EMAIL_ADDRESS_LENGTH = 279). */
 const ADDRESS_FIELDS = 9;

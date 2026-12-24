@@ -48,7 +48,7 @@ It is not part of the repository's root workspace or the npm workspaces.
    - Execution starts from the canonical state (empty, plus `initiator`), and each `Step` calls the matching `_dryrun_*` function on the pinned ChainedProofV2.
    - `ignore_proof` is always `false`.
    - Every touched contract must be eligible at that block.
-   - `Holds` requires all of: `current_hash mod r == expected_unseal_root`, no pending prepared proof, and matching `required_outputs`.
+   - `Holds` requires all of: the path hash (`current_hash` after the last step) leads to `expected_unseal_root` along `path_proof`, no pending prepared proof, and matching `required_outputs`.
 5. **Availability.**
    - Every 30 s, the service reads `ImageRegistry.isAcceptable(own imageId)` at the finalized head, through the same proofdb/revm path.
    - Until that read succeeds, every route except `/status` answers an enveloped `503`, and `evaluate_condition` returns `Unavailable(ImageRevoked)`. The same happens after the image is revoked, and when finality stalls for 30 min.
@@ -56,6 +56,28 @@ It is not part of the repository's root workspace or the npm workspaces.
    - Every body is a `SignedEnvelope`: `payload_abi` (authoritative), a JSON rendering (never authoritative), the request hash, the client nonce, and the finalized `anchor_block`.
    - It is signed by the ephemeral key that the quote's `report_data` binds.
    - `?fresh_quote=<nonce>` (rate-limited) attaches a quote with `report_data[32..64] = keccak256(nonce || envelope_digest)`.
+
+## Key release
+
+`bin/tee-service/src/key_release.rs` is the key service of a Nihilium processor, run inside the enclave. It holds the hybrid signing key packages are signed with and the storage key that wraps the one-time private keys travelling inside packages. The operator service outside (`apps/processor` with `PROCESSOR_KEY_SERVICE_URL`) holds neither.
+
+| Route | Does |
+|---|---|
+| `GET /key/identity` | The hybrid verifying key and its id. The envelope is signed by the enclave's attested key, so a client that verifies the envelope and its quote knows the hybrid key lives in this image. |
+| `POST /key/package` | Fresh one-time P-521 and ML-KEM-1024 keys for a set of commitments, wrapped and signed. |
+| `POST /key/release` | The one-time private keys of a package, encrypted to the requester's reply key. |
+
+A release happens only if all of this holds, checked by the enclave itself:
+
+1. The package is this enclave's (its wrapped keys open under the storage key with the body as associated data) and the request's openings are the package's.
+2. The package is for the chain of the image's policy.
+3. The condition path starts with the opening step: the pinned OpeningVerifier, required to hold, on exactly this package's commitments, verified before anything else can touch its inputs.
+4. The path shows the package's reveal value published in a data stream, through the pinned inclusion verifiers (entry hash, round tree, value tree, accumulator). That the data stream is registered is the evaluator's rule.
+5. The path holds at the **finalized** head and its hash is under the package's unseal root.
+
+The four verifier addresses are part of the measured policy (`opening_verifier`, `keccak_tree_entry`, `merkle_tree_proof`, `top_level_merkle_proof`); a policy without them is not release-ready and releases nothing.
+
+**Status.** The key routes are served by `dev` builds only, with key material drawn at boot. A restart loses it, and with it every package issued before. A release image serves no key routes until the enclave can recover its keys across restarts (key persistence through recovery seals: not built). The Sepolia policy does not pin the four verifiers yet: `OpeningVerifier` is not deployed there.
 
 ## Decisions (agreed) and deviations from spec v0.3
 
@@ -65,7 +87,7 @@ It is not part of the repository's root workspace or the npm workspaces.
   - `PrepareNextProof` verifiers must satisfy `isRegistered && verifyIntegrity`, as `SlashingAuthority` does.
   - Exempt: ChainedProofV2, the registries, and precompiles.
   - The inspector refuses `BLOBHASH`/`BLOBBASEFEE`.
-- **Commitment.** `ConditionSpec.expected_unseal_root: U256` is the reduced root `current_hash mod r` (BLS12-381 Fr).
+- **Commitment.** `ConditionSpec.expected_unseal_root: B256` is the unseal root of a seal package: the Keccak Merkle root over the hashes of the condition paths the package is bound to. `ConditionSpec.path_proof` places the evaluated path under it (an empty proof means the root is the path hash itself). Nothing is reduced into a field.
 - **Image identity.** One `imageId` per dstack VM config, using the §8.1 formula, with platform `1` = TDX and `255` = mock (tests only).
 - **Build.** A builder container pinned by digest, plus the Rust `xtask`. No Nix.
 - **Deviation 1 (Gloas).** The execution header is authenticated by hash (above), not by an execution-payload Merkle branch.
@@ -145,7 +167,7 @@ Pushing without re-encoding keeps the digest:
 
 ## Open items (outside this app, each needs an explicit go)
 
-- **Image proposal.** DatastreamRegistry (`0x6826…6f9E`) and ImageRegistry (`0x6988…5757`, governance and guardian `0x15c0…9094`, `DELAY` 1 day) are deployed on Sepolia and pinned in the policy (`contracts/deployments-11155111.json`, `packages/registry/deployments-11155111.json`). The release's `imageId` must be proposed by governance (`cargo xtask propose-calldata`, signed by `0x15c0…9094`), and the service is acceptable 24 h later.
+- **Image proposal.** DatastreamRegistry (`0xD609…268e`, the v0.6 deployment of 2026-12-24) and ImageRegistry (`0x6988…5757`, governance and guardian `0x15c0…9094`, `DELAY` 1 day) are deployed on Sepolia and pinned in the policy (`contracts/deployments-11155111.json`, `packages/registry/deployments-11155111.json`). The release's `imageId` must be proposed by governance (`cargo xtask propose-calldata`, signed by `0x15c0…9094`), and the service is acceptable 24 h later.
 - **ZKPassport/ZKEmail sub-calls.** Their inner verifiers, DKIMRegistry and self-calls must be active CVR entries, or those conditions are `NotEligible`.
 - **Image repository.** Set `build/release.json:image_repo`.
 - **Env delivery for `EXEC_RPC_URL`.**

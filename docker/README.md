@@ -20,12 +20,11 @@ docker build -f docker/Dockerfile.processor -t privacy-accounts-processor .
 ```bash
 # Run the processor container
 docker run -p 3006:3006 \
-  -e PRIVATE_KEY=your_private_key \
-  -e PRIVATE_KEY_HE=your_he_private_key \
-  -e CHAINED_PROOF_CONTRACT_ADDRESS=contract_address \
+  -e PROCESSOR_PRIVATE_KEY=staked_identity_private_key \
+  -e PROCESSOR_SIGNING_SEED=32_bytes_hex \
+  -e PROCESSOR_STORAGE_KEY=32_bytes_hex \
   -e "RPC_URL=https://primary.example/rpc,https://backup1.example/rpc" \
-  -e CHAIN_ID=1337 \
-  -e OPENING_PROOF_ADDRESS=opening_proof_address \
+  -e CHAIN_ID=11155111 \
   privacy-accounts-processor
 ```
 
@@ -107,15 +106,16 @@ docker-compose down
 
 The processor requires the following environment variables:
 
-- `PRIVATE_KEY`: Private key for the wallet
-- `PRIVATE_KEY_HE`: Private key for homomorphic encryption
-- `CHAINED_PROOF_CONTRACT_ADDRESS`: Datastream contract address
+- `PROCESSOR_PRIVATE_KEY`: Ethereum private key of the staked identity. It signs the commitment on every package and the receipt of every release
+- `PROCESSOR_SIGNING_SEED`: 32 bytes of hex; seed of the hybrid signing key (ECDSA P-521 + ML-DSA-87) of the key service
+- `PROCESSOR_STORAGE_KEY`: 32 bytes of hex; wraps the one-time private keys inside sealed packages. Back it up: if it is lost, no package this processor ever issued can be unsealed
+- `PROCESSOR_KEY_SERVICE_URL`: instead of the two secrets, the base URL of an enclave key service (`apps/tee-verifier`); the processor then holds no key that decrypts anything
+- `PROCESSOR_DATA_STREAMS`: optional — comma-separated data stream contracts this processor accepts a publication in (default: any)
 - `RPC_URL`: JSON-RPC endpoint(s). Comma-separated for a primary plus rotating fallbacks, e.g. `https://primary.example/rpc,https://backup1.example/rpc`; the first entry carries all traffic and every entry is checked against `CHAIN_ID` at startup, so a fallback on another network is never used
 - `RPC_TIMEOUT_MS`: optional — hard deadline for one request against one endpoint (default: 15000)
 - `RPC_COOLDOWN_MS`: optional — how long a failing endpoint is skipped; doubles per consecutive failure up to 5 minutes (default: 30000)
-- `CHAIN_ID`: Chain ID for the Ethereum node (default: 1337)
+- `CHAIN_ID`: Chain ID for the Ethereum node. The contract addresses (`ChainedProofV2`, `OpeningVerifier`, the data stream inclusion verifiers) are read from the deployment file of `@nihilium-pq/core` for this chain; the service does not start if one is missing
 - `PORT`: Port to run the server on (default: 3006)
-- `OPENING_PROOF_ADDRESS`: Opening proof contract address
 
 ### Datastream Environment Variables
 

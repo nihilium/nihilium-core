@@ -18,7 +18,7 @@ export class ZKPassportMinimumAgeModule extends ZKPassportClaimModule {
             description: `
                 Gates an unseal on a ZKPassport minimum age: at least 18, at least 21.
 
-                Seal with @nihilium/client-sdk/zkpassport's atLeastAge(n), which commits the single
+                Seal with @nihilium-pq/client-sdk/zkpassport's atLeastAge(n), which commits the single
                 leaf ZKPassport produces for a gte("age", n) query. That single leaf is the whole
                 constraint: only a gte or gt proof reaches it, because an lte or a range query
                 commits to a different value and fails the membership check.

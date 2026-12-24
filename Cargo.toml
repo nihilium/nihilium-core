@@ -5,7 +5,12 @@ members = [
     "packages/groth16-ark",
     "packages/crypto-rs",
     "packages/crypto-rs/codegen",
+    "packages/seal-crypto",
 ]
+# The enclave has its own workspace, lockfile and pinned toolchain (apps/tee-verifier/Cargo.toml).
+# packages/seal-crypto depends on one crate in it by path; without this line Cargo would pull
+# that crate into this workspace and its manifest could no longer inherit from its own.
+exclude = ["apps/tee-verifier"]
 
 [profile.release]
 opt-level = 3

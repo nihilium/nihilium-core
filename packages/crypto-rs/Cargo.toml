@@ -1,9 +1,9 @@
 [package]
 name = "nihilium-crypto"
-version = "2.3.0"
+version = "3.0.0"
 edition = "2021"
 authors = ["Nihilium Team"]
-description = "Nihilium off-chain cryptography: Bandersnatch (BLS12-381 Fr), Poseidon2 sponge, Schnorr, exponential ElGamal, ECIES, DLEQ, threshold DTE, registry PoK, circuit input builders"
+description = "Nihilium off-chain cryptography on the BLS12-381 scalar field: Poseidon2 sponge, hash-tie circuit inputs, Groth16 verification, and the Bandersnatch reference for the circuit library"
 license = "MIT"
 
 [lib]
@@ -22,14 +22,9 @@ ark-bls12-381 = { version = "0.5", default-features = false, features = ["curve"
 ark-ed-on-bls12-381-bandersnatch = { version = "=0.5.0", default-features = false }
 num-bigint = "0.4"
 num-traits = "0.2"
-sha2 = "0.10"
-sha3 = "0.10"
-hkdf = "0.12"
-aes-gcm = "0.10"
 rand = { version = "0.8", default-features = false, features = ["std", "std_rng", "getrandom"] }
 rand_chacha = "0.3"
 hex = "0.4"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wasm-bindgen = "0.2"
 # Groth16 verification only (no prover exports).

@@ -21,7 +21,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.join(here, "..");
 const repoRoot = path.join(pkgRoot, "..", "..");
 const arkDir = path.join(repoRoot, "packages", "groth16-ark");
-const CIRCUITS = (process.env.BENCH_CIRCUITS ?? "hash_tie,opening_proof").split(",");
+const CIRCUITS = (process.env.BENCH_CIRCUITS ?? "hash_tie").split(",");
 
 // fake CIDs -> files, in the same shape as src/ipfsrefs/<circuit>.json
 const blobs: Record<string, string> = {
@@ -73,7 +73,7 @@ async function check(isolated: boolean) {
             }),
         },
         resolve: { conditions: ["browser", "import", "module", "default"] },
-        optimizeDeps: { exclude: ["@nihilium/groth16-ark"], esbuildOptions: { target: "esnext" } },
+        optimizeDeps: { exclude: ["@nihilium-pq/groth16-ark"], esbuildOptions: { target: "esnext" } },
         worker: { format: "es" },
         server: {
             port: 0,

@@ -10,7 +10,7 @@ use alloy_sol_types::{SolCall, SolValue};
 use serde_json::json;
 use tee_abi::{IChainedProofV2, ProvingStateV2};
 use tee_evaluator::{
-    ConditionSpec, DoesNotHold, Evaluator, ImageGate, ImageStatus, Outcome, Step, unseal_root,
+    ConditionSpec, DoesNotHold, Evaluator, ImageGate, ImageStatus, Outcome, Step, unseal_root, PathProof,
 };
 use tee_header::{BlockSel, HeaderSource, LightClient};
 use tee_integration_tests::{prepare_verify, word};
@@ -63,7 +63,8 @@ fn evaluate_on_sepolia() {
     let steps = prepare_verify(MANUAL_CHOICE, vec![word(1)], 0b1);
     let st = reference(&rpc, policy.chained_proof, head.number, &steps);
     let spec = ConditionSpec {
-        expected_unseal_root: unseal_root(st.current_hash),
+        expected_unseal_root: unseal_root(st.current_hash, &PathProof::default()),
+        path_proof: PathProof::default(),
         initiator: Address::ZERO,
         required_outputs: vec![],
     };

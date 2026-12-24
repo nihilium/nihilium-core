@@ -3,10 +3,10 @@ import chai from "chai";
 import chaiAsPromised from "chai-as-promised";
 chai.use(chaiAsPromised);
 
-import * as nhsdk from "@nihilium/core";
+import * as nhsdk from "@nihilium-pq/core";
 import { ZKEmailUnsealingClient } from "../src/scenarios/zkemail/zkemail_unsealing_client";
 
-// ZK-free wiring tests for the ZKEmail scenario (relocated from @nihilium/core). A fake email service
+// ZK-free wiring tests for the ZKEmail scenario (relocated from @nihilium-pq/core). A fake email service
 // verifies the recovery-email exchange, the persisted scenario state, and the resolver shapes.
 describe("ZKEmailUnsealingClient scenario wiring", () => {
     function fakeEmailService() {
@@ -37,7 +37,7 @@ describe("ZKEmailUnsealingClient scenario wiring", () => {
             private_package: { proving_hints: { email: "user@example.com" } },
             public_package: { reveal_value: "0x11" },
         }],
-        fdt_seal: { threshold: 1 },
+        ciphertext: "0x", access: { subsets: [[0]] },
     } as unknown as nhsdk.types.NihiliumSeal;
 
     const address_map = { getAddress: (key: string) => `0x${key}` };
@@ -174,7 +174,7 @@ describe("ZKEmailUnsealingClient scenario wiring", () => {
     it("throws when no recovery email is available", async () => {
         const noEmailSeal = {
             packages: [{ private_package: {}, public_package: { reveal_value: "0x11" } }],
-            fdt_seal: { threshold: 1 },
+            ciphertext: "0x", access: { subsets: [[0]] },
         } as unknown as nhsdk.types.NihiliumSeal;
         const svc = fakeEmailService();
         const client = new TestZKEmail(noEmailSeal, [], [fakeDataStream()], address_map, { emailServiceUrl: "https://email.test", fetchFn: svc.fetchFn });

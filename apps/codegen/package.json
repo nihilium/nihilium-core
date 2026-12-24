@@ -1,11 +1,11 @@
 {
-  "name": "@nihilium/codegen",
-  "version": "2.3.0",
+  "name": "@nihilium-pq/codegen",
+  "version": "3.0.0",
   "description": "Generate typed unseal resolver scaffolding from a Nihilium template",
   "license": "Apache-2.0",
   "main": "dist/cli.js",
   "bin": {
-    "nihilium-codegen": "dist/cli.js"
+    "nihilium-pq-codegen": "dist/cli.js"
   },
   "files": [
     "dist",
@@ -24,7 +24,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@nihilium/core": "*",
+    "@nihilium-pq/core": "*",
     "@types/node": "^20.17.6",
     "esbuild": "^0.25.6",
     "ts-node": "^10.9.2",

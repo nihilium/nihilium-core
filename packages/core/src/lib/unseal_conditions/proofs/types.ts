@@ -55,7 +55,9 @@ export class UnsealConditionProof {
     }
     compile(addresses: AddressMap, verifier_must_be_true: boolean = true): CompiledProof {
         if(!addresses.getAddress(this.data.addressMapKey)) {
-            throw new Error("Address not found for proof " + this.data.name);
+            throw new Error(
+                `No address for contract "${this.data.addressMapKey}" (proof ${this.data.name}): ` +
+                `it is not deployed on this network, or missing from its deployment file`);
         }
         return {
             prepare_action: {

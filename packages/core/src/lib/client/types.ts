@@ -1,12 +1,6 @@
-import { FDTSealedPackage } from "@nihilium/zkp-circuits";
-import { NihiliumSeal, SingleSealRequestResponse, SingleSealStoragePackage, VaultPublicKey } from "../../types/protocol/common";
+import { NihiliumSeal, SealResponse, SingleSealStoragePackage, VaultPublicKey } from "../../types/protocol/common";
 import { ModuleProof } from "../unseal_conditions/modules";
 
-
-export enum NihiliumEncryptionMode  {
-    OneTimeSingleAesEncryption = "single_aes_encryption",
-    SingleECCEncryption = "single_ecc_encryption",
-}
 
 /**
  * Top-level phase of a NihiliumSealingClient seal. Persisted with the state so a reloaded client
@@ -17,8 +11,8 @@ export enum NihiliumSealingStatus {
     Paying_for_seal = "paying_for_seal",
     Payment_failed = "payment_failed",
     Requesting_commitments = "requesting_commitments",
-    Producing_proofs = "producing_proofs",
-    Producing_threshold_encryptions = "producing_threshold_encryptions",
+    Checking_packages = "checking_packages",
+    Encrypting = "encrypting",
 
     Sealed = "sealed",
     Failed = "failed",
@@ -27,31 +21,30 @@ export enum NihiliumSealingStatus {
 /**
  * Per-processor sub-phase inside a seal. The record carries exactly the data required to resume
  * without re-charging the processor: the random reveal-value preimage (so a persisted response is
- * processable) and the raw response itself (persisted after the paid POST, before the ZK proof).
+ * processable) and the raw response itself (persisted right after the paid POST).
  */
 export enum ProcessorSealPhase {
     Pending = "pending",      // nothing sent yet
     Posting = "posting",      // request built + preimage persisted; about to (or in the middle of) the paid POST
-    Responded = "responded",  // paid response persisted; local ZK proof still pending (free to retry)
+    Responded = "responded",  // paid response persisted; checking it is local and free to retry
     Sealed = "sealed",        // storage_package produced
     Failed = "failed",
 }
 
 /**
- * Where a seal has got to, for callers that want to show progress. Sealing does the heavy ZK work —
- * one opening proof per processor — so a k-of-n seal is n multi-second proofs, and a caller with only
- * the top-level status has nothing to show for it.
+ * Where a seal has got to, for callers that want to show progress. A seal is one paid call per
+ * processor, a local check of each returned package, and one local encryption.
  */
 export enum SealProgressStage {
     /** About to make the paid POST for one processor. */
     RequestingCommitment = "requesting_commitment",
-    /** About to produce that processor's opening proof — the slow step. */
-    ProvingShare = "proving_share",
-    /** That processor's share is complete. */
+    /** About to check that processor's package and its two signatures. */
+    CheckingPackage = "checking_package",
+    /** That processor's package is accepted. */
     ShareSealed = "share_sealed",
-    /** About to run the combinatorial threshold encryption over every k-subset. */
-    ThresholdExpansion = "threshold_expansion",
-    /** Shares and threshold package done; building the NihiliumSeal. */
+    /** About to encrypt the vault seed for every qualifying subset. */
+    Encrypting = "encrypting",
+    /** Packages and ciphertext done; building the NihiliumSeal. */
     Assembling = "assembling",
     Sealed = "sealed",
 }
@@ -60,45 +53,40 @@ export type SealProgressEvent = {
     stage: SealProgressStage;
     /** Which processor this concerns; set on the per-share stages only. */
     processor_index?: number;
-    /** n — how many processors this seal covers. */
+    /** n: how many processors this seal covers. */
     processor_count: number;
-    /**
-     * Steps finished out of `total`. Counted, not time-weighted: the paid POST is fast and the proof is
-     * seconds, so the bar advances unevenly. `stage` + `processor_index` carry the real signal.
-     */
+    /** Steps finished out of `total`. Counted, not time-weighted. */
     completed: number;
-    /** 2n + 2 — a request and a proof per share, then the threshold expansion and the assembly. */
+    /** 2n + 2: a request and a check per package, then the encryption and the assembly. */
     total: number;
-    /** C(n, k) — how many combinations the threshold expansion covers. Set on ThresholdExpansion. */
-    combinations?: number;
+    /** How many qualifying subsets the access structure lists. Set on Encrypting. */
+    subsets?: number;
 };
 
 export type ProcessorSealRecord = {
     processor_index: number;
     phase: ProcessorSealPhase;
-    // Random preimage from initialize(); persisted so process_seal_response can validate the
-    // persisted raw_response after a crash. Serialized as a decimal string.
+    // Random preimage from initialize() (32 bytes, hex); persisted so a persisted raw_response can
+    // still be checked after a crash.
     reveal_value_preimage?: string;
-    // Persisted immediately AFTER the paid POST and BEFORE the ZK proof, so a crash during proving
-    // resumes locally and never re-hits the paid endpoint.
-    raw_response?: SingleSealRequestResponse;
-    // Final per-processor result; carries private_package.constructed_public_key.
+    // Persisted immediately AFTER the paid POST, so a crash never re-hits the paid endpoint.
+    raw_response?: SealResponse;
+    // Final per-processor result: the accepted package and its openings.
     storage_package?: SingleSealStoragePackage;
     error?: string;
 };
 
 /**
- * Fully JSON-serializable seal state. Replaces the previous non-serializable shape (which held live
- * process instances and a PaymentProvider). `secret` is sensitive and is cleared once status reaches
+ * Fully JSON-serializable seal state. `secret` is sensitive and is cleared once status reaches
  * Sealed; while sealing it is retained so a resume needs no re-supply.
  */
 export type SerializedSealingState = {
     version: number;
     status: NihiliumSealingStatus;
-    // The vault private scalar, as a decimal string. Held only while sealing — a resume must seal the
-    // SAME key, or the published vault public key would stop matching — and cleared on Sealed.
+    // The vault seed (32 bytes, hex). Held only while sealing: a resume must seal the SAME seed, or
+    // the published vault public key would stop matching. Cleared on Sealed.
     secret?: string;
-    // Published half of the vault keypair; kept after Sealed, since it is what the seal carries.
+    // The public deposit key of the vault seed; kept after Sealed, since it is what the seal carries.
     vault_public_key?: VaultPublicKey;
     // Free-form, JSON-serializable state owned by a scenario subclass (e.g. the ZKEmail sealing client
     // stores the blob it encrypted to the vault, so a resume re-embeds it instead of re-encrypting).
@@ -106,11 +94,11 @@ export type SerializedSealingState = {
     metadata_root: string;                 // bigint as decimal string
     template_inputs: { [key: string]: any };
     data_stream_mapping: { [key: string]: string };
-    shared_threshold: number;
-    shared_search_width: number;
+    // The access structure: canonical list of qualifying subsets of processor indices.
+    subsets: number[][];
     unseal_condition_root?: string;        // recorded for a stable storage key across resumes
     per_processor: ProcessorSealRecord[];
-    fdt_seal?: FDTSealedPackage;           // set once the threshold encryption is done
+    ciphertext?: string;                   // set once the vault seed is encrypted to the packages
     seal?: NihiliumSeal;                   // final assembled seal
 };
 
@@ -122,7 +110,7 @@ export type SerializedSealingState = {
 export enum NihiliumUnsealingStatus {
     Ready_to_unseal = "ready_to_unseal",
     Publishing_reveal_values = "publishing_reveal_values",
-    Recovering_scalars = "recovering_scalars",
+    Collecting_keys = "collecting_keys",
     Recovering_secret = "recovering_secret",
     Unsealed = "unsealed",
     Failed = "failed",
@@ -131,22 +119,25 @@ export enum NihiliumUnsealingStatus {
 /** Per-processor sub-phase inside an unseal. */
 export enum ProcessorUnsealPhase {
     Pending = "pending",    // not yet unsealed
-    Unsealed = "unsealed",  // composite private scalar recovered
+    Unsealed = "unsealed",  // the processor's one-time keys were released and match its package
     Failed = "failed",
 }
 
 export type ProcessorUnsealRecord = {
     processor_index: number;
     phase: ProcessorUnsealPhase;
-    // Recovered composite private scalar (discrete log of the package's constructed_public_key), as a
-    // decimal string. Sensitive: k of these recover the secret; cleared once the secret is recovered.
-    composite_scalar?: string;
+    // The one-time private keys this processor released (130 bytes, hex), already checked against its
+    // package. Sensitive: those of a qualifying subset recover the secret; cleared once it is recovered.
+    released_keys?: string;
+    // Set when the processor signed a receipt for keys that do not match its package: the evidence
+    // for a wrong-release claim (see WrongReleaseError).
+    wrong_release?: { [key: string]: any };
     error?: string;
 };
 
 /**
- * Fully JSON-serializable unseal state. `secret` and the per-processor `composite_scalar`s are
- * sensitive and are cleared once status reaches Unsealed.
+ * Fully JSON-serializable unseal state. `secret` and the per-processor `released_keys` are
+ * sensitive; the released keys are cleared once status reaches Unsealed.
  */
 export type SerializedUnsealingState = {
     version: number;
@@ -165,15 +156,15 @@ export type SerializedUnsealingState = {
     // attempt per unseal.
     republished?: boolean;
     per_processor: ProcessorUnsealRecord[];
-    // Shared (produced-once) module proofs, keyed by module_id, reused across every processor. Persisted
-    // so a crash never re-runs the expensive shared proof (e.g. ZKEmail) — the unseal analogue of the
-    // seal client's never-recharge guarantee. Only modules NOT in perProcessorModuleIds land here.
-    shared_proofs?: { [module_id: string]: ModuleProof };
+    // Shared (produced-once) module proofs, reused across every processor that has the same condition
+    // template: keyed by template id, then module_id. Persisted so a crash never re-runs an expensive
+    // shared proof (e.g. ZKEmail). Only modules NOT in perProcessorModuleIds land here.
+    shared_proofs?: { [template_id: string]: { [module_id: string]: ModuleProof } };
     // Free-form, JSON-serializable state owned by a scenario subclass of NihiliumUnsealingClient (e.g. the
     // ZKEmail client stores its hash-tie preimage / email subject here). Persisted so a resume reuses the
     // same scenario setup instead of regenerating it. The base client never reads its contents.
     scenario_state?: { [key: string]: any };
-    secret?: string;                 // recovered secret, bigint as decimal string; cleared on Unsealed
+    secret?: string;                 // the recovered vault seed (32 bytes, hex)
 };
 
 /**

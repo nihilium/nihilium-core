@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Publishes @nihilium/groth16-ark (called from the root `publish-lib`).
+ * Publishes @nihilium-pq/groth16-ark (called from the root `publish-lib`).
  *  - skips when this version is already on npm, so publish-lib can run for every client-sdk release;
  *  - refuses when the built prover wasm differs from the one pinned on IPFS: the SDK bundles this
  *    package's JS glue but loads ark_prover*.wasm from IPFS, and the two must come from one build.
@@ -30,12 +30,12 @@ if (published && !dryRun) {
 
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 const pinned = { "ark_prover.wasm": "pkg-web", "ark_prover_mt.wasm": "pkg-web-mt" };
-const refs = JSON.parse(readFileSync(join(refsDir, "opening_proof.json"), "utf8")).files;
+const refs = JSON.parse(readFileSync(join(refsDir, "hash_tie.json"), "utf8")).files;
 for (const [file, dir] of Object.entries(pinned)) {
     const local = join(root, dir, "groth16_ark_bg.wasm");
     if (!existsSync(local)) throw new Error(`${local} missing; run npm run build -w ${name}`);
     const cid = refs[file];
-    if (!cid) throw new Error(`no ${file} in ${refsDir}/opening_proof.json`);
+    if (!cid) throw new Error(`no ${file} in ${refsDir}/hash_tie.json`);
     const res = await fetch(`${GATEWAY}/ipfs/${cid}`);
     if (!res.ok) throw new Error(`fetching ${file} (${cid}): HTTP ${res.status}`);
     const remote = Buffer.from(await res.arrayBuffer());

@@ -1,0 +1,38 @@
+{
+  "name": "@nihilium-pq/seal-crypto",
+  "version": "3.0.0",
+  "description": "Nihilium seal cryptography (one-time P-521 + ML-KEM-1024 keys, hybrid-signed packages, release and recovery) compiled from Rust to wasm. The default export embeds the wasm (inline.js) and initialises synchronously, in Node and browsers alike.",
+  "type": "module",
+  "types": "./pkg-web/inline.d.ts",
+  "exports": {
+    ".": {
+      "types": "./pkg-web/inline.d.ts",
+      "node": "./pkg-node/nihilium_seal_wasm.cjs",
+      "default": "./pkg-web/inline.js"
+    },
+    "./node": {
+      "types": "./pkg-node/nihilium_seal_wasm.d.ts",
+      "default": "./pkg-node/nihilium_seal_wasm.cjs"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "node": [
+        "pkg-node/nihilium_seal_wasm.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "pkg-web",
+    "pkg-node"
+  ],
+  "scripts": {
+    "build": "npm run build:web && npm run build:node",
+    "build:web": "wasm-pack build --release --target web --out-dir pkg-web --no-pack && rm -f pkg-web/.gitignore && node scripts/inline.mjs",
+    "build:node": "wasm-pack build --release --target nodejs --out-dir pkg-node --no-pack && mv pkg-node/nihilium_seal_wasm.js pkg-node/nihilium_seal_wasm.cjs && rm -f pkg-node/.gitignore",
+    "smoke": "node scripts/smoke.mjs",
+    "test": "node scripts/smoke.mjs"
+  },
+  "author": "Nihilium Team",
+  "license": "MIT"
+}

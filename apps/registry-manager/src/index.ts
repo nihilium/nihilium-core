@@ -9,8 +9,9 @@
  *   registry-manager processor register
  *   registry-manager processor metadata update
  *   registry-manager processor keys list [--all]
+ *   registry-manager processor keys sync
  *   registry-manager processor keys deactivate <keyId>
- *   registry-manager processor keys derive
+ *   registry-manager processor keys generate [--only signing-seed|storage-key] [--out <file>]
  *   registry-manager processor stake list
  *   registry-manager processor stake add [token] <amount>
  *   registry-manager processor stake signal [token] <amount>
@@ -19,8 +20,6 @@
  *   registry-manager datastream status
  *   registry-manager datastream register
  *   registry-manager datastream metadata update
- *   registry-manager datastream keys list [--all]
- *   registry-manager datastream keys deactivate <keyId>
  *   registry-manager datastream stake list
  *   registry-manager datastream stake add [token] <amount>
  *   registry-manager datastream stake signal [token] <amount>

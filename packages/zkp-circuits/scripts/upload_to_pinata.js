@@ -12,7 +12,7 @@ const dryRun = process.argv.includes('--dry-run');
 const allowInsecureDev = process.argv.includes('--allow-insecure-dev');
 if (!circuitName || circuitName.startsWith('--')) {
   console.error('Usage: node upload_to_pinata.js <circuit_name> [--dry-run] [--allow-insecure-dev]');
-  console.error('Example: node upload_to_pinata.js opening_proof');
+  console.error('Example: node upload_to_pinata.js hash_tie');
   process.exit(1);
 }
 
@@ -38,7 +38,7 @@ const fileMapping = {
   [`${circuitName}.arkkey`]: 'arkkey.arkkey',
   [`${circuitName}.arkvk`]: 'arkvk.arkvk',
   // The prover wasm is circuit-independent (same CID for every circuit). It must come from the same build as the
-  // @nihilium/groth16-ark glue bundled into the SDK, so upload after `npm run build -w @nihilium/groth16-ark` and
+  // @nihilium-pq/groth16-ark glue bundled into the SDK, so upload after `npm run build -w @nihilium-pq/groth16-ark` and
   // rebuild the SDK from that same build.
   [path.join(arkDir, 'pkg-web/groth16_ark_bg.wasm')]: 'ark_prover.wasm',
   [path.join(arkDir, 'pkg-web-mt/groth16_ark_bg.wasm')]: 'ark_prover_mt.wasm',
@@ -119,7 +119,7 @@ async function uploadFiles() {
     const sourcePath = path.resolve(buildDir, sourcePattern);
     
     if (!fs.existsSync(sourcePath)) {
-      throw new Error(`missing artifact ${sourcePath} (run scripts/build_circuit.sh ${circuitName} and build @nihilium/groth16-ark)`);
+      throw new Error(`missing artifact ${sourcePath} (run scripts/build_circuit.sh ${circuitName} and build @nihilium-pq/groth16-ark)`);
     }
 
     if (dryRun) {

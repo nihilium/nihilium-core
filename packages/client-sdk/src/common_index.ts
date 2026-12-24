@@ -1,35 +1,36 @@
 /**
  * The shared client surface, identical in every environment.
  *
- * Mirrors the layout @nihilium/core and @nihilium/zkp-circuits already use: this file holds
+ * Mirrors the layout @nihilium-pq/core and @nihilium-pq/zkp-circuits already use: this file holds
  * everything common, and the per-environment entries (`index.ts` for the browser, `index.node.ts`
  * for Node) re-export it and add only what actually differs.
  *
  * Nothing here branches on the runtime, and nothing here should. What differs between the two
- * builds is *resolution*, not source: the browser build resolves `@nihilium/core` to its browser
+ * builds is *resolution*, not source: the browser build resolves `@nihilium-pq/core` to its browser
  * entry, the Node build to its node entry. See vite.config.mjs and vite.config.node.mjs.
  */
-import * as nhsdk from '@nihilium/core';
-export * from '@nihilium/core';
-import { getDatastreams, getProcessors, getProcessorEndpoint } from './lib/endpoint-selection';
-import { circomHashTie, circomOpeningProof, setDefaultProverBackend, getDefaultProverBackend } from '@nihilium/zkp-circuits';
-import type { ProverBackendName } from '@nihilium/zkp-circuits';
+import * as nhsdk from '@nihilium-pq/core';
+export * from '@nihilium-pq/core';
+import { getDatastreams, getProcessors, getProcessorEndpoint, sealProcessorEndpoints } from './lib/endpoint-selection';
+import { circomHashTie, setDefaultProverBackend, getDefaultProverBackend } from '@nihilium-pq/zkp-circuits';
+import type { ProverBackendName } from '@nihilium-pq/zkp-circuits';
 export type SingleSealStoragePackage = nhsdk.types.SingleSealStoragePackage;
 export { getFullDatastreams, getFullProcessors } from './lib/endpoint-selection';
-export { getProcessorEndpoint, setApiEndpoint } from './lib/endpoint-selection';
+export { getProcessorEndpoint, sealProcessorEndpoints, setApiEndpoint } from './lib/endpoint-selection';
+export type { ProcessorEndpointOptions } from './lib/endpoint-selection';
 // Configured client (instance config, filtered selection, high-level seal/unseal).
 export { NihiliumClient } from './client';
 export type { EndpointFilter, NihiliumClientOptions } from './client';
 
-// Use-case-focused seal/unseal scenarios (built on @nihilium/core's client mechanism).
-// The canonical import path is the subpath -- `@nihilium/client-sdk/scenarios/zkemail`. Re-exported
+// Use-case-focused seal/unseal scenarios (built on @nihilium-pq/core's client mechanism).
+// The canonical import path is the subpath -- `@nihilium-pq/client-sdk/scenarios/zkemail`. Re-exported
 // here for compatibility; `export *` (rather than a name list) so the root cannot drift from the barrel.
 export * from './scenarios/zkemail';
 
 // ZKPassport signal commitments. Not a scenario -- shared utilities the application (or a
-// collection built in the chained-proof editor) uses to derive what @nihilium/core's
+// collection built in the chained-proof editor) uses to derive what @nihilium-pq/core's
 // ZKPassportModule takes as a production input. The canonical import path is the subpath,
-// `@nihilium/client-sdk/zkpassport`; re-exported here because subpath facades resolve through the
+// `@nihilium-pq/client-sdk/zkpassport`; re-exported here because subpath facades resolve through the
 // root bundle, and `export *` so the root cannot drift from the barrel.
 export * from './zkpassport';
 
@@ -49,14 +50,15 @@ export async function check_if_reveal_value_is_published(datastream_url: string,
 /**
  * Convenience: a default k-of-n threshold sealing client using the reveal-only template and the
  * registry's default processors/datastream. Selects `processorCount` (default = threshold)
- * processors. Not started — call `start_sealing(metadataRoot)` on the returned client, which
- * generates the vault keypair and returns the seal carrying its public half.
+ * processors. Not started: call `start_sealing(metadataRoot)` on the returned client, which
+ * generates the vault seed and returns the seal carrying the vault's public key.
  */
 export async function getDefaultSealingClient(opts: {
     threshold: number;
     processorCount?: number;
-    searchWidth?: number;
     chainId?: number;
+    /** Local development only: see `ProcessorEndpointOptions.allowUnregisteredKey`. */
+    allowUnregisteredProcessorKeys?: boolean;
 }): Promise<nhsdk.NihiliumSealingClient> {
     const chainId = opts.chainId ?? nhsdk.NETWORK_IDS.ANVIL;
     const count = opts.processorCount ?? opts.threshold;
@@ -70,7 +72,8 @@ export async function getDefaultSealingClient(opts: {
 
     const processors = await getProcessors();
     const resolvedProcessors = await Promise.all(
-        processors.slice(0, count).map((p) => getProcessorEndpoint(p)),
+        processors.slice(0, count).map((p) =>
+            getProcessorEndpoint(p, { allowUnregisteredKey: opts.allowUnregisteredProcessorKeys })),
     );
 
     const proofCollection = nhsdk.createRevealOnlyCollection(chainId);
@@ -79,32 +82,18 @@ export async function getDefaultSealingClient(opts: {
         [resolvedDataStream],
         proofCollection.template,
         opts.threshold,
-        undefined,
-        undefined,
-        opts.searchWidth,
+        { chainId },
     );
 }
 
 /**
- * Convenience: a threshold unsealing client for a stored NihiliumSeal, resolving the processors and
- * datastreams recorded in the seal. Not started — call `start_unsealing([...k indices])`.
+ * Convenience: an unsealing client for a stored NihiliumSeal, from the processors and datastreams
+ * recorded in the seal. Not started: call `start_unsealing([...indices])` with a qualifying subset.
  */
 export async function getDefaultUnsealingClient(
     seal: nhsdk.types.NihiliumSeal,
     chainId: number = nhsdk.NETWORK_IDS.ANVIL,
 ): Promise<nhsdk.NihiliumUnsealingClient> {
-    const processors = await Promise.all(
-        seal.packages.map((pkg) =>
-            getProcessorEndpoint({
-                url: pkg.public_package.processor_url,
-                name: "Processor",
-                ethAddress: "0x0000000000000000000000000000000000000000",
-                is_tor: false,
-                jurisdiction: "US",
-                stake: 0n,
-            }),
-        ),
-    );
     const urls = Array.from(
         new Set(seal.packages.flatMap((pkg) => pkg.public_package.data_stream_urls)),
     );
@@ -113,7 +102,7 @@ export async function getDefaultUnsealingClient(
 
     const collection = nhsdk.createRevealOnlyCollection(chainId).collection;
     // The default (reveal-only) unseal scenario.
-    return new nhsdk.DefaultUnsealingClient(seal, processors, dataStreams, { collection });
+    return new nhsdk.DefaultUnsealingClient(seal, sealProcessorEndpoints(seal), dataStreams, { collection });
 }
 
 export type { ProverBackendName };
@@ -134,7 +123,6 @@ export function getProverBackend(): ProverBackendName {
 
 /** Fetches circuit artifacts and initializes the active prover backend (arkworks also parses the zkey here). */
 export async function preload_circuits() {
-    await circomOpeningProof.init(true);
     await circomHashTie.init(true);
 }
 

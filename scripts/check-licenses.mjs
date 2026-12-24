@@ -199,11 +199,12 @@ function checkMarkersAreLive() {
 
 /**
  * Rust crates compiled into the shipped wasm: nihilium-crypto (inlined into the client-sdk bundle through
- * @nihilium/crypto-rs) and groth16-ark (the prover wasm). Walks their normal (non-dev, non-build) dependency
+ * @nihilium-pq/crypto-rs), nihilium-seal-wasm (the seal cryptography, through @nihilium-pq/seal-crypto; its
+ * dependency nihilium-seal lives in the enclave workspace and is reached by path) and groth16-ark (the prover wasm). Walks their normal (non-dev, non-build) dependency
  * graph for wasm32 from `cargo metadata` and reports any copyleft licence. Skipped, with a notice, when cargo is
  * not installed: the npm checks above still run.
  */
-const SHIPPED_CRATES = ['nihilium-crypto', 'groth16-ark'];
+const SHIPPED_CRATES = ['nihilium-crypto', 'nihilium-seal-wasm', 'groth16-ark'];
 
 function checkRustCrates() {
   let meta;

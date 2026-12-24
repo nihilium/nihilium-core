@@ -3,7 +3,7 @@ import chai from "chai";
 import chaiAsPromised from "chai-as-promised";
 chai.use(chaiAsPromised);
 
-import * as nhsdk from "@nihilium/core";
+import * as nhsdk from "@nihilium-pq/core";
 import { ZKEmailSealingClient } from "../src/scenarios/zkemail/zkemail_sealing_client";
 import { hashEmailAddress } from "../src/scenarios/zkemail/email_hash";
 
@@ -17,7 +17,7 @@ describe("ZKEmailSealingClient wiring", () => {
     const CONTRACTS = [
         "TopLevelMerkleProof", "MerkleTreeProof", "KeccakTreeEntry", "GreaterOrEqualThen", "SmallerThan",
         "TimeDelayProof", "VerifyEDDSA", "VerifyECDSA", "AdditionProof", "ManualChoice", "ValueInjection",
-        "Poseidon2Verifier", "opening_proof", "hash_tie", "ChainedProofV2", "EmpheralDualMerkleTreeKeccak",
+        "Poseidon2Verifier", "OpeningVerifier", "hash_tie", "ChainedProofV2", "EmpheralDualMerkleTreeKeccak",
         "ZKEmailProof", "zk_email_proof_1024", "zk_email_proof_2048", "zk_email_registry",
     ];
     let saved: any;
@@ -87,12 +87,10 @@ describe("ZKEmailSealingClient wiring", () => {
             expect(declared).to.deep.equal(["datastream"]);
         });
 
-        it("requires the email hash as the only user input the caller must supply", () => {
+        it("requires the email hash as the only user input", () => {
             const template = ZKEmailSealingClient.buildTemplate({ network: NETWORK });
-            // metadata_root_hash is the other user input, but the single-share sealing process fills it
-            // in from the metadata root; the email hash is the one the scenario has to provide.
+            // The metadata root is bound by each package's own commitment, not by an input of the path.
             expect(template.getExpectedInputs()).to.have.members([
-                "UnsealOpeningModule_0:metadata_root_hash",
                 "ZKEmailModule_2:email_address_hash",
             ]);
         });
@@ -102,13 +100,25 @@ describe("ZKEmailSealingClient wiring", () => {
             // The key the sealing client uses must be the key the template asks for.
             const address = "0x00000000000000000000000000000000000000ff";
             expect(() => template.compile(
-                { "ZKEmailModule_2:email_address_hash": BigInt(hashEmailAddress("user@example.com")),
-                  "UnsealOpeningModule_0:metadata_root_hash": 1234n },
+                { "ZKEmailModule_2:email_address_hash": BigInt(hashEmailAddress("user@example.com")) },
                 { datastream: address },
             )).to.not.throw();
             expect(template.isCompiled()).to.equal(true);
             // Compiling emits the data-root validation, which is what the unseal path needs to exist.
             expect(template.getAllDataStreams()).to.deep.equal([address]);
+        });
+
+        it("starts every path with the opening step alone, as a processor requires", () => {
+            const template = ZKEmailSealingClient.buildTemplate({ network: NETWORK });
+            template.compile(
+                { "ZKEmailModule_2:email_address_hash": BigInt(hashEmailAddress("user@example.com")) },
+                { datastream: "0x00000000000000000000000000000000000000ff" },
+            );
+            const [first, second] = template.unsealProofActions[0];
+            expect(first.action).to.equal("prepare_next_proof");
+            expect(first.params.verifier_address).to.equal((nhsdk.deployedProtocolContracts as any)[NETWORK].OpeningVerifier.address);
+            expect(first.params.verifier_must_be_true).to.equal(true);
+            expect(second.action).to.equal("chain_proof_verify");
         });
     });
 
@@ -135,7 +145,7 @@ describe("ZKEmailSealingClient wiring", () => {
         });
 
         it("puts the email and the vault-encrypted value on the seal", () => {
-            const blob = { alg: "ECIES-BANDERSNATCH-HKDF256-AES256GCM", R: { x: "0x1", y: "0x2" }, iv: "0x3", ct: "0x4" };
+            const blob = { alg: nhsdk.VAULT_BLOB_ALG, ct: "0x04" };
             expect(TestSealing.build("user@example.com", blob).sharedHints())
                 .to.deep.equal({ email: "user@example.com", encrypted_value: blob, email_service_url: undefined });
         });
@@ -155,9 +165,9 @@ describe("ZKEmailSealingClient wiring", () => {
         });
     });
 
-    // Sealing is k multi-second ZK proofs; the scenario forwards the core's events so a caller can show
-    // something for that time, and derives the human-readable line from the same events rather than
-    // narrating separately (which is how the two drift apart).
+    // The scenario forwards the core's events so a caller can show progress, and derives the
+    // human-readable line from the same events rather than narrating separately (which is how the
+    // two drift apart).
     describe("progress forwarding", () => {
         function clientWith(opts: { onProgress?: (m: string) => void; onSealProgress?: (e: any) => void }) {
             const template = ZKEmailSealingClient.buildTemplate({ network: NETWORK });
@@ -173,28 +183,28 @@ describe("ZKEmailSealingClient wiring", () => {
             const client = clientWith({ onSealProgress: (e) => events.push(e) });
             (client as any).state = { per_processor: [] };
 
-            (client as any).emitProgress(nhsdk.SealProgressStage.ProvingShare, { processor_index: 1 });
+            (client as any).emitProgress(nhsdk.SealProgressStage.CheckingPackage, { processor_index: 1 });
 
             expect(events.length).to.equal(1);
-            expect(events[0].stage).to.equal(nhsdk.SealProgressStage.ProvingShare);
+            expect(events[0].stage).to.equal(nhsdk.SealProgressStage.CheckingPackage);
             expect(events[0].processor_index).to.equal(1);
             expect(events[0].processor_count).to.equal(3);
             expect(events[0].total).to.equal(8);
         });
 
-        it("describes shares 1-based, so the first proof is 'share 1 of 3'", () => {
+        it("describes processors 1-based, so the first is 'processor 1 of 3'", () => {
             const messages: string[] = [];
             const client = clientWith({ onProgress: (m) => messages.push(m) });
             (client as any).state = { per_processor: [] };
 
             (client as any).emitProgress(nhsdk.SealProgressStage.RequestingCommitment, { processor_index: 0 });
-            (client as any).emitProgress(nhsdk.SealProgressStage.ProvingShare, { processor_index: 0 });
-            (client as any).emitProgress(nhsdk.SealProgressStage.ThresholdExpansion, { combinations: 3 });
+            (client as any).emitProgress(nhsdk.SealProgressStage.CheckingPackage, { processor_index: 0 });
+            (client as any).emitProgress(nhsdk.SealProgressStage.Encrypting, { subsets: 3 });
 
             expect(messages).to.deep.equal([
-                "Requesting commitment for share 1 of 3...",
-                "Proving share 1 of 3...",
-                "Building threshold paths (3 combinations)...",
+                "Requesting keys from processor 1 of 3...",
+                "Checking the package of processor 1 of 3...",
+                "Encrypting the vault seed (3 qualifying groups)...",
             ]);
         });
 

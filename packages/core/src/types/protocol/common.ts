@@ -1,39 +1,17 @@
-import { IDualDataStream } from "../../lib/data_stream/types";
-    import { CompiledCollectionExport, RequiredUserInput } from "../../lib/unseal_conditions/collections/types";
-    import { FDTSealedPackage } from "@nihilium/zkp-circuits";
+import { CompiledCollectionExport, RequiredUserInput } from "../../lib/unseal_conditions/collections/types";
 import { UnsealProofAction } from "../../lib/unseal_conditions/types";
-import { ProofPath } from "fixed-merkle-tree";
+import type { Openings, SealRequest, SealResponse, UnsealPathProof, UnsealRequest, UnsealResponse } from "../../lib/seal/types";
+
+// The wire types of the two processor calls live with the codec that hashes them.
+export type { Openings, SealRequest, SealResponse, UnsealPathProof, UnsealRequest, UnsealResponse };
 
 export type HexString = string ;//& { __brand: 'HexString' };
-
-// Regex for hex string validation
-const hexRegex = /^[0-9a-fA-F]+$/;
-
-// Function to validate hex string
-//TODO later to be used to validate hex strings for custom parser with AXIOS
-function isHexString(value: string): value is HexString {
-  return hexRegex.test(value);
-}
-export type PaymentProof = string;
-export type OpeningCondition = { address: string }
-
-export type RequestPackageStageOne = { public_key: string, payment_proof?:PaymentProof };
-export type RequestPackageStageTwo = {
-    encrypted_payment_proof: string,
-    
-}
-
-export enum RevealConditions { 
-    TOP_LEVEL = "top_level",
-    TIMELOCK = "timelock",
-    IDENTITY_PROOF = "identity_proof",
-    NON_INTERVENTION_PROOF = "non_intervention_proof",
-}
 
 export const PROTOCOL_PROCESSOR_PATHS = {
     REQUEST_SEAL: "/request_seal",
     REQUEST_UNSEAL: "/request_unseal",
-    GET_PUBLIC_KEYS: "/get_public_keys",
+    /** The processor's staked identity and hybrid verifying key. Informational: a client must not trust it. */
+    GET_IDENTITY: "/identity",
 }
 
 export const PROTOCOL_DATA_STREAM_PATHS = {
@@ -49,10 +27,17 @@ export const PROTOCOL_DATA_STREAM_PATHS = {
 export type ProcessorEndpoint = {
     url: string,
     is_tor: boolean,
-    public_verification_key: [bigint, bigint], //Ax, Ay
-    public_he_encryption_key: [bigint, bigint], //Ax, Ay
-    server_address: HexString
-
+    /**
+     * The processor's staked Ethereum identity. It is the processor id inside every package, the
+     * signer of commitment and receipt signatures, and the address payment tokens are issued for.
+     */
+    server_address: HexString,
+    /**
+     * The hybrid verifying key of the processor's key service (P-521 point then ML-DSA-87 key,
+     * 2725 bytes, hex). Packages are checked against it. It must come from a source the client
+     * trusts (the registry, or an attestation), not from the processor being checked.
+     */
+    hybrid_verifying_key: HexString,
 }
 
 export enum ClientProcessorSealingPhase {
@@ -65,32 +50,6 @@ export enum ClientProcessorSealingPhase {
     DONE = 5,
     ERROR = -99
 }
-export interface IClientSingleShareSealingProcess {
-    initialize(secret: bigint, metadata_root: bigint, template_inputs: {[key:string]:any}): Promise<void>
-    request_commitment(): Promise<SingleSealRequest>
-    process_seal_response(processor_response: SingleSealRequestResponse): Promise<SingleSealStoragePackage>
-    get_phase(): ClientProcessorSealingPhase
-    get_secret_throwaway_packages(): SecretThrowawayPackage[]
-    get_reveal_conditions(): RevealConditionRequest[]
-}
-
-export interface IClientSingleShareUnsealingProcess {
-    initialize(seal: SingleSealStoragePackage): Promise<void>
-    reveal_value_published(): Promise<boolean>
-    get_unsealing_status(): Promise<UnsealingStatus>
-    get_processor_status(): Promise<ProcessorStatus>
-    display_reveal_conditions(): Promise<void>
-    publish_reveal_value(data_stream_id: string): Promise<void>
-    start_unsealing(proof_index: number, proofs: any[], public_inputs: any[][]): Promise<SingleUnsealRequest>
-    process_unseal_response(processor_response: SingleSealUnsealRequestResponse): Promise<bigint>
-
-}
-
-export type SingleSealUnsealRequestResponse = {
-   
-    unpacked_private_scalar: string,
-}
-
 export enum UnsealingStatus {
     NOT_STARTED = 0,
     REVEALING_INITIAL_CONDITION = 1,
@@ -113,144 +72,21 @@ export enum ProcessorStatus {
     ERROR = -99
 }
 /**
- * Throwaway packages are local to the client during the sealing phase.
- * After the sealing phase is done, the throwaway packages/values are removed to secure unlinkability.
+ * One processor's part of a seal. Not to be used directly, use it through the NihiliumSeal type.
  */
-export type SecretThrowawayPackage = {}
-
-/**
- * This is an abstract type for all public packages.
- * Packages marked as public can be shared externally to watch for events that relate to 
- * initiation of the revealing phase. Can be sent to centralized services to notify them of events.
- * 
- */
-export type PublicPackage = {}
-
-/**
- * This is an abstract type for all hidden packages.
- * This meant to be stored behind a password, here might live potentially linkable information.
- * There is no direct purpose for this package YET.
- */
-export type HiddenPackage = {}
-
-
-/**
- * This is an abstract type for all local private packages.
- * It is meant to be stored with the client to generate reveal proofs.
- * Packages marked as private can be used to initiate the revealing phase
- */
-export type PrivatePackage = {}
-//TODO Hash chain proofs
-
-export type StaticCircuitInput = {
-    circuit_id: HexString,
-    inputfield_name: string,
-    value: HexString,
-}
-
-export type ChainedCircuitInput = {
-    source_circuit_id: HexString,
-    source_circuit_index: number,
-    target_circuit_id: HexString,
-    outputfield_index: number,
-    inputfield_name: string,
-}
-
-export type RevealCondition = {
-    address: HexString,
-    circuit_id: HexString,
-    static_inputs: StaticCircuitInput[],
-    chained_inputs: ChainedCircuitInput[],
-    random_value: HexString, //Extra random value for the severed commitment
-    proof: any,
-    public_signals: any
-}
-
-
-/**
- * This is an abstract type for all reveal condition request packages.
- * The request packages will be signed separately if the processor supports the address and circuit.
- * 
- */
-export type RevealConditionRequest = {
-    address: HexString,
-    circuit_id: HexString,
-    hashed_input_fields: HexString,
-    random_value: HexString,
-    proof: any,
-    public_signals: any
-}
-
-export type UnsealRevealConditionRequest = {
-    //The proof here is just to convice the processor
-    proof: HexString,
-    commitment: HexString,
-    public_signals: HexString[]
-    
-}
-
-
-export type RevealConditionRequestResponse = {
-    address: HexString,
-    circuit_id: HexString,
-    hashed_input_fields: HexString,
-    random_value: HexString
-    signature_S: HexString,
-    signature_R8x: HexString,
-    signature_R8y: HexString
-}
-
-
-export type SingleSealRequest = {
-    address: HexString,
-    circuit_id: HexString,    
-    hashed_reveal_value_preimage: HexString,
-    hashed_unseal_condition_root: HexString,
-    hashed_metadata_root: HexString,
-}
-
-export type SingleSealRequestResponse = {
-    address: HexString,
-    circuit_id: HexString,
-    /** HE ciphertext of the processor's share: 8 chunk points, flattened x0,y0,x1,y1,... */
-    cyphertexts: [HexString, HexString, HexString, HexString, HexString, HexString, HexString, HexString, HexString
-        , HexString, HexString, HexString, HexString, HexString, HexString, HexString],
-    empheral_keys: [HexString, HexString, HexString, HexString, HexString, HexString, HexString, HexString, HexString
-        , HexString, HexString, HexString, HexString, HexString, HexString, HexString],
-    /** Schnorr signature (R, s) over the seal message, by the processor's signing key. */
-    signature_s: HexString,
-    signature_Rx: HexString,
-    signature_Ry: HexString,
-    /** share·G for the encrypted share. */
-    new_public_key: [HexString, HexString],
-    severed_commitment_random_value: HexString,
-    hashed_unseal_condition_root: HexString,
-    hashed_metadata_root: HexString,
-}
-
-export type SingleUnsealRequest = {
-    address: HexString,
-    circuit_id: HexString,
-    public_key: [HexString, HexString]
-    proof: HexString,
-    public_signals: HexString[][],
-    proofs:HexString[],
-    empheral_keys: HexString[],
-    cyphertexts: HexString[],
-    data_stream_address: HexString, //TODO make this an array of possible addresses
-    unseal_proof_actions: UnsealProofAction[],
-    unseal_root_proof: ProofPath
-}
-
-/**
- * Not to be used directly, should be used through the NihiliumSeal type.
- * */
 export type SingleSealStoragePackage = {
     private_package: SingleShareSealPrivatePackage,
     public_package: SingleShareSealPublicPackage,
     hidden_package: SingleShareSealHiddenPackage
-    
+}
 
+/**
+ * Which groups of processors can open a seal. Each subset lists indices into `NihiliumSeal.packages`;
+ * every listed subset can recover the vault seed on its own, no other group can. A k-of-n threshold
+ * is the list of all k-subsets; any other monotone structure is listed the same way.
+ */
+export type AccessStructure = {
+    subsets: number[][],
 }
 
 /**
@@ -259,50 +95,37 @@ export type SingleSealStoragePackage = {
  * */
 export type NihiliumSeal = {
     packages: SingleSealStoragePackage[],
-    fdt_seal: FDTSealedPackage,
+    /**
+     * The seal ciphertext in its storage encoding (hex): seal id, the client's ephemeral P-521 key,
+     * one ML-KEM ciphertext per processor, the access structure and one 48-byte wrap of the vault
+     * seed per qualifying subset.
+     */
+    ciphertext: HexString,
+    /** The access structure, as stored inside `ciphertext`; repeated here so it can be read without parsing. */
+    access: AccessStructure,
     shared_unseal_template?: UnsealConditionTemplateExport
     shared_unseal_condition_root?: HexString,
     shared_metadata_root?: HexString,
     shared_proving_hints?: any,
     /**
-     * The vault's public key. Sealing generates a Bandersnatch keypair, seals the private key across the
-     * threshold paths and keeps only this half, so anyone holding the seal can encrypt more data into
-     * the vault without unsealing it. The matching private key exists again only after a successful
-     * unseal.
+     * The vault's public deposit key. It is derived from the vault seed, which exists again only
+     * after a successful unseal, so anyone holding the seal can encrypt more data into the vault
+     * without unsealing it.
      */
     vault_public_key?: VaultPublicKey,
 }
 
-/** A Bandersnatch point, hex-encoded (32-byte big-endian coordinates) so it survives JSON round trips. */
-export type VaultPublicKey = {
-    x: HexString;
-    y: HexString;
-}
+/** A hybrid (P-521 + ML-KEM-1024) public key, 1701 bytes, hex-encoded. */
+export type VaultPublicKey = HexString;
 
-/** The ECIES scheme every encrypted blob in a seal uses (crypto-rs `ecies`). */
-export const ECIES_ALG = "ECIES-BANDERSNATCH-HKDF256-AES256GCM" as const;
+/** The hybrid scheme every blob encrypted to a vault public key uses (crate `nihilium-seal`, `vault`). */
+export const VAULT_BLOB_ALG = "NIHILIUM-v0.6-P521-MLKEM1024-HKDF512-AES256GCM" as const;
 
-/**
- * ECIES over Bandersnatch: an ephemeral key `R`, a key derived with HKDF-SHA256 from the Diffie-Hellman
- * shared point, and AES-256-GCM. Each blob decrypts with nothing but the recipient's private scalar.
- */
-export type EciesEncryptedMessage = {
-    alg: typeof ECIES_ALG;
-    R: VaultPublicKey;
-    iv: HexString;
+/** Data encrypted to a vault public key. `ct` is the blob as the seal crate encodes it, hex. */
+export type VaultEncryptedBlob = {
+    alg: typeof VAULT_BLOB_ALG;
     ct: HexString;
 }
-
-/** Data encrypted to a vault public key. */
-export type VaultEncryptedBlob = EciesEncryptedMessage;
-
-/**
- * Exported from the NihiliumSeal, can be used to observer the seal status from the outside
- */
-export type NihiliumObserverPackage = {
-
-}
-
 
 export type UnsealConditionTemplateExport = {
     name: string;
@@ -313,37 +136,42 @@ export type UnsealConditionTemplateExport = {
     compiled_collection: CompiledCollectionExport;
     collection_id: string;
 }
+
 /**
- * Not to be used directly, should be used through the NihiliumSeal type.
+ * What the client keeps for one processor. Everything needed to unseal through that processor:
+ * its signed package, and the openings of the three commitments in it.
+ *
+ * Not to be used directly, use it through the NihiliumSeal type.
  * */
-export type SingleShareSealPrivatePackage = PrivatePackage & {
-    constructed_public_key: [HexString, HexString],
-    cyphertexts: HexString[],
-    empheral_keys: HexString[],
-    proof: any,
-    public_signals: any,
-    public_key_he: [HexString, HexString],
-    public_verification_key: [HexString, HexString],
-    encrypted_secret: EciesEncryptedMessage,
-    reveal_value: HexString,
+export type SingleShareSealPrivatePackage = {
+    /** The processor's package: body, wrapped one-time keys and both signatures. */
+    package: SealResponse,
+    /** The values the package's commitments open to. Revealing `rv_pre` starts an unseal. */
+    openings: Openings,
+    /** Proof bytes of the opening step of every condition path: `rv_pre || unseal_root || metadata_root`. */
+    proof: HexString,
+    /** Public signals of the opening step, in OpeningVerifier order. */
+    public_signals: HexString[],
+    /** Decimal string; the value that must be published in a datastream before unsealing. */
+    reveal_value: string,
     unseal_condition_root?: HexString,
     metadata_root?: HexString,
     unseal_template?: UnsealConditionTemplateExport,
     proving_hints?: any,
     unseal_collection_id?: string
-    
 }
 
 /**
- * Not to be used directly, should be used through the NihiliumSeal type.
+ * Can be shared to let others watch for the start of an unseal.
+ * Not to be used directly, use it through the NihiliumSeal type.
  * */
-export type SingleShareSealPublicPackage = PublicPackage & {
-    reveal_value: HexString,
-    address: HexString,
-    circuit_id: HexString,
+export type SingleShareSealPublicPackage = {
+    reveal_value: string,
+    /** The processor's staked identity. */
+    processor_id: HexString,
+    /** keccak256 of the package body: what the processor's commitment signature covers. */
+    package_hash: HexString,
     data_stream_ids: HexString[],
-    proof: any,
-    public_signals: any,
     data_stream_urls: string[]
     processor_url: string,
 }
@@ -351,9 +179,4 @@ export type SingleShareSealPublicPackage = PublicPackage & {
 /**
  * Not to be used directly, should be used through the NihiliumSeal type.
  * */
-export type SingleShareSealHiddenPackage = HiddenPackage & {
-    // committed_public_key: [bigint, bigint],
-    // proof: any,
-    // public_signals: any,
-}
-
+export type SingleShareSealHiddenPackage = {}

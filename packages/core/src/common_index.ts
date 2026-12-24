@@ -8,10 +8,10 @@
 
 // Single flat namespace for ALL domain types (protocol, proof, module, collection,
 // crypto-primitive). Consumers use `types.X` (also `nhsdk.types.X`). Also published as the
-// `@nihilium/core/types` subpath.
+// `@nihilium-pq/core/types` subpath.
 export * as types from './types/public';
 //Expose cryptoTools from zkp-circuits
-export {cryptoTools} from '@nihilium/zkp-circuits';
+export {cryptoTools} from '@nihilium-pq/zkp-circuits';
 import * as utils from './lib/utils';
 
 //import { Processor } from './lib/processor/processor';
@@ -28,14 +28,24 @@ export type {RpcEndpointHealth, RpcProviderOptions} from './lib/rpc_provider';
 // High-level threshold clients — the public sealing/unsealing API. The low-level single-share
 // process classes are intentionally NOT exported; they are internal building blocks of these clients.
 export { NihiliumSealingClient, NihiliumSealingStatus } from './lib/client/sealing_client'
-export { NihiliumUnsealingClient, NihiliumUnsealingStatus } from './lib/client/unsealing_client'
+export type { NihiliumSealingClientOptions } from './lib/client/sealing_client'
+export { NihiliumUnsealingClient, NihiliumUnsealingStatus, WrongReleaseError } from './lib/client/unsealing_client'
+// What a staked identity signs, and how a request is identified: needed to check a package, a
+// receipt, or the evidence of a wrong release outside the clients.
+export {
+    sealDomain, SEAL_PACKAGE_TYPES, RELEASE_RECEIPT_TYPES, openingProof, openingPublicSignals, unsealRequestHash, pathProofRoot,
+} from './lib/seal/codec'
+export { anchoredDataStreams } from './lib/seal/anchor'
+export type { AnchorVerifiers } from './lib/seal/anchor'
+// Access structures: which groups of processors can open a seal.
+export { thresholdSubsets, normalizeSubsets, DEFAULT_MAX_SUBSETS } from './lib/seal/access'
 export type { NihiliumUnsealingClientOptions, StartUnsealingOptions } from './lib/client/unsealing_client'
 // Scenario-specific unsealing clients (subclasses that plug proof-production logic into the base).
 export { DefaultUnsealingClient } from './lib/client/scenarios/default_unsealing_client'
-// The vault: sealing yields a keypair whose private half the threshold protects. These take only the
-// public key, so data can be encrypted into a vault at any time without unsealing it.
+// The vault: sealing yields a vault seed that the seal protects, and publishes its deposit key. These
+// take only the public key, so data can be encrypted into a vault at any time without unsealing it.
 export {
-    generateVaultKeypair,
+    generateVaultSeed,
     vaultPublicKeyFor,
     encryptForVault,
     decryptFromVault,
@@ -43,11 +53,10 @@ export {
     VAULT_BLOB_ALG,
 } from './lib/vault/vault_crypto'
 export type { VaultPublicKey, VaultEncryptedBlob } from './lib/vault/vault_crypto'
-// The ZKEmail scenario (use-case-focused) now lives in @nihilium/client-sdk, built on the
+// The ZKEmail scenario (use-case-focused) now lives in @nihilium-pq/client-sdk, built on the
 // NihiliumUnsealingClient mechanism above.
 // Sealing/unsealing options, phases and pluggable state persistence (resume support).
 export {
-    NihiliumEncryptionMode,
     ProcessorSealPhase,
     ProcessorUnsealPhase,
     SealProgressStage,

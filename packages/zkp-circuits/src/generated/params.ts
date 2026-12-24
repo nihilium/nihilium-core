@@ -30,4 +30,3 @@ export const DOMAINS = {
     USER_PREIMAGE: 11,
 } as const;
 export type DomainName = keyof typeof DOMAINS;
-export const DLOG = { bitsPerChunk: 31, numChunks: 8, decodeBits: 32 } as const;

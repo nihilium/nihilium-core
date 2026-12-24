@@ -19,10 +19,3 @@ sbox_degree = 5
 rounds_f = 8
 rounds_p = 56
 sponge = "p2-sponge-v1"
-
-[dlog]
-# Exponential-ElGamal message chunking (must match NihiliumCore(bits_per_chunk, num_chunks)).
-bits_per_chunk = 31
-num_chunks = 8
-# Decrypted chunk values are < 2^decode_bits (a 31-bit chunk plus one homomorphic addition).
-decode_bits = 32

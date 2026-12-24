@@ -1,6 +1,6 @@
-import * as nhsdk from "@nihilium/core";
-import { AddressMap } from "@nihilium/core/types";
-import { getProcessorEndpoint } from "../../lib/endpoint-selection";
+import * as nhsdk from "@nihilium-pq/core";
+import { AddressMap } from "@nihilium-pq/core/types";
+import { sealProcessorEndpoints } from "../../lib/endpoint-selection";
 import { checkEmailDomain, type ZKEmailDomainCheck } from "./email_domain";
 
 /** Status values the recovery-email proving service reports (external API contract). */
@@ -60,7 +60,7 @@ type ZKEmailScenarioState = {
 /**
  * ZKEmail + HashTie unseal scenario — the flow the forgot-my-password front end uses, generalized to
  * k-of-n. This is use-case-focused code, so it lives in the client SDK (built on the generic
- * NihiliumUnsealingClient scenario mechanism in @nihilium/core). The unseal path is
+ * NihiliumUnsealingClient scenario mechanism in @nihilium-pq/core). The unseal path is
  * [opening (per-processor) -> HashTie (per-processor) -> ZKEmail (shared)]:
  *
  *  - Generates a random hash-tie preimage and derives emailSubject = hash_tie's tied_hash (the low 248 bits
@@ -116,19 +116,7 @@ export class ZKEmailUnsealingClient extends nhsdk.NihiliumUnsealingClient {
         seal: nhsdk.types.NihiliumSeal,
         opts: Omit<ZKEmailUnsealingOptions, "address_map"> & { network: number },
     ): Promise<ZKEmailUnsealingClient> {
-        const processors = await Promise.all(
-            seal.packages.map((pkg) =>
-                getProcessorEndpoint({
-                    url: pkg.public_package.processor_url,
-                    name: "Processor",
-                    // Unseal is never paid, so the address is unused — a placeholder is fine.
-                    ethAddress: "0x0000000000000000000000000000000000000000",
-                    is_tor: false,
-                    jurisdiction: "US",
-                    stake: 0n,
-                }),
-            ),
-        );
+        const processors = sealProcessorEndpoints(seal);
         const urls = Array.from(
             new Set(seal.packages.flatMap((pkg) => pkg.public_package.data_stream_urls)),
         );
@@ -152,19 +140,18 @@ export class ZKEmailUnsealingClient extends nhsdk.NihiliumUnsealingClient {
     }
 
     /**
-     * Recover the value this seal was created with: unseal the vault key with the first k processors,
-     * then decrypt the blob the sealing client encrypted to the vault public key.
+     * Recover the value this seal was created with: unseal the vault seed through the seal's first
+     * qualifying group of processors, then decrypt the blob the sealing client encrypted to the vault
+     * public key.
      */
     async unseal(): Promise<string> {
         const blob = this.seal.shared_proving_hints?.encrypted_value as nhsdk.VaultEncryptedBlob | undefined;
         if (!blob) {
             throw new Error(
-                "This seal carries no encrypted value. Seals made before the vault keypair change are " +
-                "not recoverable by this client.",
+                "This seal carries no encrypted value, so there is nothing for this client to recover.",
             );
         }
-        const threshold = this.seal.fdt_seal.threshold;
-        await this.start_unsealing(Array.from({ length: threshold }, (_, i) => i));
+        await this.start_unsealing();
         const value = await this.decrypt_vault_blob_to_string(blob);
         this.onPhase(ZKEmailUnsealPhase.Done);
         return value;

@@ -258,6 +258,10 @@ impl World {
             datastream_registry_codehash: self.codehash(self.dsr),
             image_registry: Address::ZERO,
             image_registry_codehash: B256::ZERO,
+            opening_verifier: Address::ZERO,
+            keccak_tree_entry: Address::ZERO,
+            merkle_tree_proof: Address::ZERO,
+            top_level_merkle_proof: Address::ZERO,
             beacon: BeaconChainSpec {
                 genesis_time: 0,
                 genesis_validators_root: B256::ZERO,

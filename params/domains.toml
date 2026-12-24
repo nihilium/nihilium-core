@@ -18,8 +18,4 @@ EMAIL_ADDRESS_HASH = 13 # zk-email: lowercased sender address, 9x31-byte LE pack
 
 [tags]
 registry_pok = "registry-pok"
-ecies = "ecies"
-dleq = "dleq"
 keyderiv = "keyderiv"
-schnorr_nonce = "schnorr-nonce"
-dte = "dte"

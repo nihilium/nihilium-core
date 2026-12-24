@@ -1,11 +1,21 @@
 import { Request, Response } from 'express';
-import { Processor, types } from '@nihilium/core';
-type SingleSealRequest = types.SingleSealRequest;
-type SingleUnsealRequest = types.SingleUnsealRequest;
+import { Processor, types } from '@nihilium-pq/core';
 import { buildEvidenceMeta } from '../evidence/helpers';
 import { QuorumNotMetError, EvidenceStoreError } from '../evidence';
 
-function sendEvidenceError(res: Response, error: unknown): void {
+type SealRequest = types.SealRequest;
+type UnsealRequest = types.UnsealRequest;
+
+function sendError(res: Response, error: unknown): void {
+  // The key service in an enclave decides for itself and says why: pass its verdict on. The usual
+  // one is `condition_does_not_hold` (409) for a request that is valid at the latest block but not
+  // yet at the finalized block the enclave looks at; the client asks again a few minutes later.
+  if (error instanceof Error && error.name === 'EnclaveError') {
+    const e = error as Error & { status?: number; code?: string };
+    const status = e.status && e.status >= 400 && e.status < 600 ? e.status : 502;
+    res.status(status).json({ error: e.code ?? 'key_service_error', message: e.message });
+    return;
+  }
   if (error instanceof QuorumNotMetError) {
     res.status(503).json(error.toJSON());
     return;
@@ -19,72 +29,88 @@ function sendEvidenceError(res: Response, error: unknown): void {
 }
 
 /**
- * Process data received from the client
- * @param req Express request object
- * @param res Express response object
+ * Who this processor is. Informational: a client must take the hybrid verifying key from a source
+ * it trusts (the registry, or an attestation), not from the processor it is about to check.
  */
-export const request_public_keys = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const processor: Processor = req.app.locals.processor; 
-    const public_keys = await processor.get_public_keys();
-    
-    const processedData = public_keys;
-    
-    res.status(200).json(processedData);
-  } catch (error) {
-    console.error('Error processing data:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-}; 
-
-
 export const identity = async (req: Request, res: Response): Promise<void> => {
-  const processor: Processor = req.app.locals.processor; 
-  const [public_keys, chain_id] = await Promise.all([processor.get_public_keys(), processor.get_chain_id()]);
-  res.json({ result: {
-      chained_proof_address: processor.get_chained_proof_address(),
-      chain_id: chain_id.toString(),
-      public_keys: [{signing_public_key:public_keys.signing_public_key, active:true}, {he_public_key:public_keys.he_public_key, active:true}],
-  } });
+  try {
+    const processor: Processor = req.app.locals.processor;
+    const [id, chain_id] = await Promise.all([processor.identity(), processor.get_chain_id()]);
+    res.json({ result: {
+        processor_id: id.processor_id,
+        hybrid_verifying_key: id.hybrid_verifying_key,
+        hybrid_key_id: id.hybrid_key_id,
+        chain_id: chain_id.toString(),
+        chained_proof_address: processor.config.chained_proof,
+        opening_verifier_address: processor.config.opening_verifier,
+    } });
+  } catch (error) {
+    sendError(res, error);
+  }
 }
+
+/**
+ * Sealing. The package and both signatures are stored before the answer leaves: the commitment
+ * signature makes the stake liable for this package, so the operator keeps a record of having
+ * issued it. Nothing in the record is secret (the one-time private keys in it are wrapped).
+ */
 export const request_seal = async (req: Request, res: Response): Promise<void> => {
   try {
-    console.time("Seal Request")
-    const data: SingleSealRequest = req.body;
+    const data: SealRequest = req.body;
     const processor: Processor = req.app.locals.processor;
     const evidenceStore = req.app.locals.evidenceStore;
     const seal_response = await processor.process_seal_request(data);
-    const meta = await buildEvidenceMeta(processor, data);
     await evidenceStore.persist({
       op: 'seal',
       request: data,
       response: seal_response,
-      meta,
+      meta: await buildEvidenceMeta(processor, seal_response.body),
     });
-    console.timeEnd("Seal Request")
     res.status(200).json(seal_response);
   } catch (error) {
-    sendEvidenceError(res, error);
+    sendError(res, error);
   }
 };
 
+/**
+ * Unsealing. Carries no payment and no authorisation: the conditions are the only gate.
+ *
+ * Order matters. The request is verified, then stored, and only then are keys released. The
+ * stored request is the operator's defence if the release is later challenged as early: it shows
+ * the conditions that held. A release without a stored request must not happen, so a failed write
+ * stops here with 503 and nothing is released. Released keys are never stored.
+ */
 export const request_unseal = async (req: Request, res: Response): Promise<void> => {
+  const processor: Processor = req.app.locals.processor;
+  const evidenceStore = req.app.locals.evidenceStore;
+  const data: UnsealRequest = req.body;
+  let request_hash: string;
   try {
-    console.time("Unseal Request")
-    const data: SingleUnsealRequest = req.body;
-    const processor: Processor = req.app.locals.processor;
-    const evidenceStore = req.app.locals.evidenceStore;
-    const unseal_response = await processor.process_unseal_request(data);
-    const meta = await buildEvidenceMeta(processor, data);
-    await evidenceStore.persist({
-      op: 'unseal',
-      request: data,
-      response: unseal_response,
-      meta,
-    });
-    console.timeEnd("Unseal Request")
+    request_hash = await processor.verify_unseal_request(data);
+  } catch (error) {
+    // Not valid: the conditions do not hold, or the request is not for a package of this processor.
+    console.warn('Unseal request refused:', error instanceof Error ? error.message : error);
+    res.status(400).json({ error: 'unseal_request_refused', message: error instanceof Error ? error.message : String(error) });
+    return;
+  }
+  try {
+    const meta = await buildEvidenceMeta(processor, data.body, request_hash);
+    await evidenceStore.persist({ op: 'unseal', request: data, response: { request_hash }, meta });
+    const unseal_response = await processor.release(data, request_hash);
+    try {
+      // What was signed, not what was released: the receipt names the keys only by their hash.
+      await evidenceStore.persist({
+        op: 'release',
+        request: { request_hash },
+        response: { keys_hash: unseal_response.keys_hash, receipt_signature: unseal_response.receipt_signature },
+        meta,
+      });
+    } catch (error) {
+      // The keys are released; withholding the answer would only make the client ask again.
+      console.error('Release receipt could not be stored:', error);
+    }
     res.status(200).json(unseal_response);
   } catch (error) {
-    sendEvidenceError(res, error);
+    sendError(res, error);
   }
 };

@@ -1,15 +1,14 @@
 /**
- * @nihilium/registry — TypeScript client library
+ * @nihilium-pq/registry — TypeScript client library
  *
  * Usage (ProcessorClient):
  *
- *   import { ProcessorClient } from "@nihilium/registry";
+ *   import { ProcessorClient } from "@nihilium-pq/registry";
  *   import { ZeroAddress, parseEther } from "ethers";
  *
  *   const client = new ProcessorClient({
- *     ethPrivateKey:      "0xdeadbeef...",
- *     hePrivateKeys:      ["0xabc..."],
- *     signingPrivateKeys: ["0xdef..."],
+ *     ethPrivateKey:      "0xdeadbeef...",   // the staked identity
+ *     hybridVerifyingKey: "0x04...",         // from the processor's /identity
  *     rpcEndpoint:        "https://rpc.example.com",
  *     contractAddress:    "0x1234...",
  *     metadata: { name: "My Processor", description: "", url: "https://...", tor: "" },
@@ -18,16 +17,15 @@
  *
  *   await client.init();
  *   await client.register();
- *   await client.addAllKeys();
+ *   await client.setHybridKey();
  *   await client.stake.addStake(ZeroAddress, parseEther("1"));
  *
  * Usage (DatastreamClient):
  *
- *   import { DatastreamClient } from "@nihilium/registry";
+ *   import { DatastreamClient } from "@nihilium-pq/registry";
  *
  *   const ds = new DatastreamClient({
  *     ethPrivateKey:      "0x...",
- *     signingPrivateKeys: ["0x..."],
  *     rpcEndpoint:        "https://rpc.example.com",
  *     contractAddress:    "0x<DatastreamRegistryAddress>",
  *     datastreamContract: "0x<IDataStreamContractAddress>",
@@ -37,11 +35,10 @@
  *
  *   await ds.init();
  *   await ds.register();
- *   await ds.addAllKeys();
  *
  * Usage (ConditionVerifierClient, read-only):
  *
- *   import { ConditionVerifierClient, registryContracts } from "@nihilium/registry";
+ *   import { ConditionVerifierClient, registryContracts } from "@nihilium-pq/registry";
  *
  *   const reg = new ConditionVerifierClient({
  *     rpcEndpoint:     "https://rpc.example.com",
@@ -55,20 +52,16 @@ export { DatastreamClient } from "./DatastreamClient";
 export { StakeManager }     from "./StakeManager";
 export { ConditionVerifierClient } from "./ConditionVerifierClient";
 
-// Contract ABIs (from Forge build artifacts)
-export { processorRegistryAbi, datastreamRegistryAbi, conditionVerifierRegistryAbi } from "./abis";
+export { SlashingClient, encodeReplayAction } from "./SlashingClient";
+export type {
+  SlashingClientConfig, PackageEvidence, WrongReleaseEvidence, PathAction, PathReplay, SlashingCase, CaseKind, CaseStatus,
+} from "./SlashingClient";
 
-// Key helpers: on-chain key id and the Bandersnatch proof of possession that addKey checks.
-// Key derivation lives in @nihilium/zkp-circuits (deriveKeypair(secret, "he" | "signing")).
-export {
-  keyId,
-  isValidKey,
-  proveKeyPossession,
-  FIELD_MODULUS,
-  SUBGROUP_ORDER,
-  REGISTRY_KEY_TYPE,
-} from "./keys";
-export type { KeyPossessionProof } from "./keys";
+// Contract ABIs (from Forge build artifacts)
+export { processorRegistryAbi, datastreamRegistryAbi, conditionVerifierRegistryAbi, slashingAuthorityAbi } from "./abis";
+
+// The id under which the registry stores a processor's hybrid verifying key.
+export { hybridKeyId, HYBRID_KEY_LENGTH } from "./keys";
 export { registryContracts } from "./registry_contracts";
 export type { RegistryContracts } from "./registry_contracts";
 export type {
@@ -76,7 +69,7 @@ export type {
   ProcessorMetadata,
   ProcessorOnChainInfo,
   KeyRecord,
-  KeyType,
+  ProcessorClass,
   PendingRemoval,
   StakeManagerConfig,
 } from "./types";
@@ -94,6 +87,5 @@ export type {
 export type {
   DatastreamConfig,
   DatastreamMetadata,
-  DatastreamKeyRecord,
   DatastreamOnChainInfo,
 } from "./DatastreamClient";

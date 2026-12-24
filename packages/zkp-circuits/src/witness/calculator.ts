@@ -12,7 +12,7 @@
  *   - input signals are addressed by the 64-bit FNV-1a hash of their name, split into two 32-bit halves;
  *   - `init(flag)` runs the computation, then `getWitness(i)` stages each witness element in turn.
  *
- * `calculateWTNSBin` emits the `.wtns` v2 container that `@nihilium/groth16-ark` parses
+ * `calculateWTNSBin` emits the `.wtns` v2 container that `@nihilium-pq/groth16-ark` parses
  * (see groth16-ark/src/wtns.rs):
  *
  *   "wtns" | version u32 | nSections u32 | { id u32, len u64, body }*

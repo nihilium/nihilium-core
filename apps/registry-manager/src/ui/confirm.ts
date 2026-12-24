@@ -106,3 +106,20 @@ export async function confirmDeactivateKey(keyId: string): Promise<boolean> {
   ]);
   return ok;
 }
+
+/**
+ * Ask the user to confirm replacing the processor's current hybrid key.
+ */
+export async function confirmReplaceKey(currentKeyId: string, newKeyId: string): Promise<boolean> {
+  const { ok } = await inquirer.prompt<{ ok: boolean }>([
+    {
+      type: "confirm",
+      name: "ok",
+      message:
+        `Replace the current hybrid key ${chalk.yellow(currentKeyId)} with ${chalk.yellow(newKeyId)}? ` +
+        chalk.dim("(The current key is retired. This cannot be undone: a retired key cannot be registered again.)"),
+      default: false,
+    },
+  ]);
+  return ok;
+}

@@ -7,18 +7,11 @@
 //! `policy_hash = keccak256(abi.encode(PolicyAbi))` goes into every signed response
 //! and every image-registry entry.
 
-use alloy_primitives::{Address, B256, U256, keccak256};
+use alloy_primitives::{Address, B256, keccak256};
 use alloy_sol_types::{SolValue, sol};
 
 #[cfg(feature = "sepolia")]
 pub mod sepolia;
-
-/// BLS12-381 scalar field modulus `r`. The unseal root is `current_hash mod r`
-/// (`SlashingAuthority._reducedRoot`, `NihiliumParams.FIELD_MODULUS`).
-pub const UNSEAL_FIELD_MODULUS: U256 = U256::from_be_slice(&[
-    0x73, 0xed, 0xa7, 0x53, 0x29, 0x9d, 0x7d, 0x48, 0x33, 0x39, 0xd8, 0x08, 0x09, 0xa1, 0xd8, 0x05,
-    0x53, 0xbd, 0xa4, 0x02, 0xff, 0xfe, 0x5b, 0xfe, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01,
-]);
 
 /// Execution-layer hard forks the evaluator knows how to run. Mapped onto revm's
 /// `SpecId` by the evaluator, so this crate stays free of revm.
@@ -126,6 +119,15 @@ pub struct PolicyConfig {
     /// fails closed.
     pub image_registry: Address,
     pub image_registry_codehash: B256,
+    /// OpeningVerifier: the mandatory first step of the condition path of a key release.
+    /// Zero means "not deployed": no key is released.
+    pub opening_verifier: Address,
+    /// The verifiers whose steps, chained, show a value published in a data stream:
+    /// entry hash, round tree and accumulator (MerkleTreeProof), value tree. A key is
+    /// released only if the path shows the package's reveal value published through them.
+    pub keccak_tree_entry: Address,
+    pub merkle_tree_proof: Address,
+    pub top_level_merkle_proof: Address,
     pub beacon: BeaconChainSpec,
     pub exec_forks: Vec<ExecForkActivation>,
     pub beacon_sources: Vec<String>,
@@ -140,6 +142,14 @@ pub struct PolicyConfig {
 sol! {
     struct BeaconForkAbi { uint64 epoch; bytes4 version; }
     struct ExecForkAbi { uint64 timestamp; uint8 fork; }
+    /// The verifiers a key release depends on (one struct: the ABI tuple of the policy is at
+    /// the arity the encoder supports).
+    struct KeyReleasePinsAbi {
+        address openingVerifier;
+        address keccakTreeEntry;
+        address merkleTreeProof;
+        address topLevelMerkleProof;
+    }
     struct PolicyAbi {
         uint64 chainId;
         bytes32 wsCheckpoint;
@@ -153,6 +163,7 @@ sol! {
         bytes32 datastreamRegistryCodehash;
         address imageRegistry;
         bytes32 imageRegistryCodehash;
+        KeyReleasePinsAbi keyRelease;
         uint64 beaconGenesisTime;
         bytes32 beaconGenesisValidatorsRoot;
         BeaconForkAbi[] beaconForks;
@@ -163,7 +174,6 @@ sol! {
         string[] timeSources;
         uint64 gasCapPerCall;
         uint64 maxSteps;
-        uint256 unsealFieldModulus;
     }
 }
 
@@ -182,6 +192,12 @@ impl PolicyConfig {
             datastreamRegistryCodehash: self.datastream_registry_codehash,
             imageRegistry: self.image_registry,
             imageRegistryCodehash: self.image_registry_codehash,
+            keyRelease: KeyReleasePinsAbi {
+                openingVerifier: self.opening_verifier,
+                keccakTreeEntry: self.keccak_tree_entry,
+                merkleTreeProof: self.merkle_tree_proof,
+                topLevelMerkleProof: self.top_level_merkle_proof,
+            },
             beaconGenesisTime: self.beacon.genesis_time,
             beaconGenesisValidatorsRoot: self.beacon.genesis_validators_root,
             beaconForks: self
@@ -201,7 +217,6 @@ impl PolicyConfig {
             timeSources: self.time_sources.clone(),
             gasCapPerCall: self.gas_cap_per_call,
             maxSteps: self.max_steps,
-            unsealFieldModulus: UNSEAL_FIELD_MODULUS,
         }
     }
 
@@ -240,6 +255,19 @@ impl PolicyConfig {
                 p.push(name);
             }
         }
+        // Their code is pinned through the ConditionVerifierRegistry, which every touched
+        // contract must be registered in with intact code.
+        let key_release = [
+            (self.opening_verifier, "opening_verifier"),
+            (self.keccak_tree_entry, "keccak_tree_entry"),
+            (self.merkle_tree_proof, "merkle_tree_proof"),
+            (self.top_level_merkle_proof, "top_level_merkle_proof"),
+        ];
+        for (a, name) in key_release {
+            if a.is_zero() {
+                p.push(name);
+            }
+        }
         if self.ws_checkpoint.is_zero() {
             p.push("ws_checkpoint");
         }
@@ -264,16 +292,6 @@ pub fn active() -> &'static PolicyConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn modulus_matches_bls12_381_fr() {
-        let r = U256::from_str_radix(
-            "52435875175126190479447740508185965837690552500527637822603658699938581184513",
-            10,
-        )
-        .unwrap();
-        assert_eq!(UNSEAL_FIELD_MODULUS, r);
-    }
 
     #[cfg(feature = "sepolia")]
     #[test]

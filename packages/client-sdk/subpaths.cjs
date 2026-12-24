@@ -1,5 +1,5 @@
 /**
- * Published subpath exports, e.g. `@nihilium/client-sdk/scenarios/zkemail`.
+ * Published subpath exports, e.g. `@nihilium-pq/client-sdk/scenarios/zkemail`.
  *
  * Each entry is emitted by scripts/emit-subpath-facades.mjs as a pair of one-line files
  * (dist/<subpath>.mjs and dist/<subpath>.d.ts) that re-export from the root bundle. They are facades,

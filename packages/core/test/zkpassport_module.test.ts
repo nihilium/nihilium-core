@@ -17,7 +17,7 @@ function addressMap(): BasicAddressMap {
     const map = new BasicAddressMap({});
     let i = 1;
     for (const key of [
-        "opening_proof", "TopLevelMerkleProof", "MerkleTreeProof", "KeccakTreeEntry",
+        "OpeningVerifier", "TopLevelMerkleProof", "MerkleTreeProof", "KeccakTreeEntry",
         "ZKPassportAgeProof", "ZKPassportBirthdateProof", "ZkPassportCustomDataFormatProof",
     ]) {
         map.addAddress(key, toPaddedHex(BigInt(i++), 20));

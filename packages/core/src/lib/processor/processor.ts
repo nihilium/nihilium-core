@@ -1,157 +1,173 @@
-import { cryptoTools } from '@nihilium/zkp-circuits';
-import { hexToBytes } from '@noble/hashes/utils';
-import { Signer } from 'ethers';
+import * as seal from "@nihilium-pq/seal-crypto";
+import { hexToBytes } from "@noble/hashes/utils";
+import { getAddress, getBytes, hexlify, Signer } from "ethers";
 
-import { SingleSealRequest, SingleSealRequestResponse, SingleUnsealRequest, SingleSealUnsealRequestResponse } from '../../types/protocol/common';
-import { GenericVerifyCollection } from '../unseal_conditions/generic_verify_collection';
-import { toPaddedHex } from '../utils';
+import { ACTION_CHAIN_PROOF_VERIFY, ACTION_PREPARE_NEXT_PROOF } from "../unseal_conditions/ChainedProofV2";
+import { GenericVerifyCollection } from "../unseal_conditions/generic_verify_collection";
+import {
+    openingProof, openingPublicSignals, pathProofRoot, RELEASE_RECEIPT_TYPES, SEAL_PACKAGE_TYPES, sealDomain, unsealRequestHash,
+} from "../seal/codec";
+import { AnchorVerifiers, anchoredDataStreams } from "../seal/anchor";
+import { SealRequest, SealResponse, UnsealRequest, UnsealResponse } from "../seal/types";
+import { toPaddedHex } from "../utils";
+import { KeyBackend } from "./key_backend";
 
-type Point = cryptoTools.Point;
+const sameWord = (a: string, b: string) => BigInt(a) === BigInt(b);
 
-/** Opening-proof public signal indices (see circom-circuits/circuits/nihilium_core.circom). */
-const SIG = {
-  UNSEAL_ROOT: 1,
-  HASH_CT_EPHEMERAL: 3,
-  HASH_CT_POINTS: 4,
-  SIGNING_KEY: 5,
-  HE_KEY: 7,
-} as const;
-
-const toDec = (v: bigint) => v.toString();
-const pad16 = (xs: string[]) => [...xs, ...Array(16).fill('0')].slice(0, 16) as SingleSealRequestResponse['cyphertexts'];
+/** The contracts a processor pins, and what it requires of every condition path. */
+export type ProcessorConfig = {
+    /** ChainedProofV2: replays a condition path. */
+    chained_proof: string,
+    /** OpeningVerifier: the mandatory first step of every path. */
+    opening_verifier: string,
+    /**
+     * The verifiers of the steps that prove a value published in a data stream. When set, a request
+     * is refused unless its path proves the package's reveal value published (whitepaper §5.3: the
+     * publication is what makes an unseal attempt visible). Leave unset only in tests of other rules.
+     */
+    anchor?: Omit<AnchorVerifiers, "opening_verifier">,
+    /**
+     * Data streams this processor accepts a publication in. Unset: any data stream the path names.
+     * Only read when `anchor` is set.
+     */
+    data_streams?: string[],
+};
 
 /**
- * A processor: holds a Schnorr signing key and an ElGamal (HE) key, both on Bandersnatch.
+ * The operator service of a processor (whitepaper §3.2). It holds the commitment key, the Ethereum
+ * key of the staked identity, and no key that decrypts anything.
  *
- * Seal: encrypts a fresh random share to its own HE key and signs (ciphertext, share·G, the client's
- * commitments, a random value). Unseal: decrypts the ciphertext a verified opening proof commits to.
+ * Seal: asks the key backend for a package and adds the commitment signature, which makes the stake
+ * liable for it. Unseal: checks that the request is bound to the package, replays the chained proof,
+ * and only then asks the key backend to release. It also signs the release receipt.
  */
 export class Processor {
-  private signing: cryptoTools.Keypair;
-  private he: cryptoTools.Keypair;
-  private chained_proof_address: string;
-  private forced_opening_address: string;
-  private signer: Signer;
+    constructor(
+        private backend: KeyBackend,
+        /** The commitment key. Its address is the processor id in every package. */
+        private signer: Signer,
+        public readonly config: ProcessorConfig,
+    ) {}
 
-  /**
-   * @param signingSecret hex secret (>= 16 bytes) the signing key is derived from
-   * @param heSecret hex secret (>= 16 bytes) the HE key is derived from
-   */
-  constructor(signingSecret: string,
-    heSecret: string,
-    chained_proof_address: string,
-    forced_opening_address: string,
-    signer: Signer
-  ) {
-    this.signing = cryptoTools.deriveKeypair(signingSecret, 'signing');
-    this.he = cryptoTools.deriveKeypair(heSecret, 'he');
-    this.chained_proof_address = chained_proof_address;
-    this.forced_opening_address = forced_opening_address;
-    this.signer = signer;
-  }
-
-  async get_chain_id(): Promise<bigint> {
-    const network = await this.signer.provider!.getNetwork();
-    return network.chainId;
-  }
-
-  get_chained_proof_address(): string {
-    return this.chained_proof_address;
-  }
-
-  get_forced_opening_address(): string {
-    return this.forced_opening_address;
-  }
-
-  /** Builds the discrete-log table used to decode decrypted chunks, so the first unseal does not pay for it. */
-  async initialize(): Promise<void> {
-    cryptoTools.prepareDlogSolver();
-  }
-
-  async get_public_keys(): Promise<{ signing_public_key: [string, string], he_public_key: [string, string] }> {
-    return {
-      signing_public_key: this.signing.pubKey.map(toDec) as [string, string],
-      he_public_key: this.he.pubKey.map(toDec) as [string, string],
-    };
-  }
-
-  //TODO: should also be in an SGX/TEE environment
-  async process_unseal_request(request: SingleUnsealRequest): Promise<SingleSealUnsealRequestResponse> {
-    const opening = request.public_signals[0].map(s => BigInt(s));
-    // The ciphertext to decrypt must be the one the opening proof commits to, under this processor's keys;
-    // otherwise any verified chain would turn the processor into a decryption oracle for arbitrary ciphertexts.
-    const ciphertext = cryptoTools.ciphertextFromFlat(request.cyphertexts, request.empheral_keys);
-    const hashes = cryptoTools.hashTools.hashCiphertext(ciphertext);
-    if (hashes.points !== opening[SIG.HASH_CT_POINTS] || hashes.ephemeral !== opening[SIG.HASH_CT_EPHEMERAL]) {
-      throw new Error('Ciphertext does not match the opening proof');
-    }
-    const samePoint = (p: Point, i: number) => p[0] === opening[i] && p[1] === opening[i + 1];
-    if (!samePoint(this.signing.pubKey, SIG.SIGNING_KEY)) {
-      throw new Error('Opening proof was not signed by this processor');
-    }
-    if (!samePoint(this.he.pubKey, SIG.HE_KEY)) {
-      throw new Error("Opening proof is not encrypted to this processor's HE key");
+    async get_chain_id(): Promise<bigint> {
+        return (await this.signer.provider!.getNetwork()).chainId;
     }
 
-    console.time('ChainedProofVerification');
-    const verification_collection = new GenericVerifyCollection([],
-      this.chained_proof_address,
-      this.forced_opening_address,
-      request.unseal_proof_actions,
-      this.signer.provider!,
-      this.signer);
-    await verification_collection.initialize();
-    //TODO This is a temp fix, we should consider how we handle keccak hashes as inputs in circuits
-    const correctedPathRoot = BigInt(request.unseal_root_proof.pathRoot) % cryptoTools.FIELD_MODULUS;
-    const proofBytes = request.proofs.map(proof => hexToBytes(proof.slice(2)));
-    const toCheck = await verification_collection.getUnsealRoot(true, proofBytes, request.public_signals);
-    const proofs = await verification_collection.verifySolidity(false, request.data_stream_address, proofBytes, request.public_signals);
-    if (toCheck !== proofs) {
-      throw new Error(`Invalid chained proof: expected ${toCheck} but got ${proofs}`);
+    /**
+     * The staked identity, the hybrid verifying key of the key service, and that key's id
+     * (keccak256 of the encoded key, which is what a registry stores).
+     */
+    async identity(): Promise<{ processor_id: string, hybrid_verifying_key: string, hybrid_key_id: string }> {
+        const hybrid_verifying_key = await this.backend.verifyingKey();
+        return {
+            processor_id: await this.signer.getAddress(),
+            hybrid_verifying_key,
+            hybrid_key_id: hexlify(seal.verifyingKeyId(getBytes(hybrid_verifying_key))),
+        };
     }
-    if (correctedPathRoot !== opening[SIG.UNSEAL_ROOT]) {
-      throw new Error(`Invalid unseal condition root: expected ${toPaddedHex(opening[SIG.UNSEAL_ROOT])} but got ${toPaddedHex(correctedPathRoot)}`);
+
+    async process_seal_request(request: SealRequest): Promise<SealResponse> {
+        if (request.version !== 1) throw new Error(`Unsupported seal request version ${request.version}`);
+        const chainId = await this.get_chain_id();
+        const pkg = await this.backend.createPackage(chainId, await this.signer.getAddress(), request.commitments);
+        const packageHash = hexlify(new seal.PackageFields(getBytes(pkg.body)).hash);
+        const commitment_signature = await this.signer.signTypedData(sealDomain(chainId), SEAL_PACKAGE_TYPES, { packageHash });
+        return { ...pkg, commitment_signature };
     }
-    console.timeEnd('ChainedProofVerification');
 
-    console.time('HEDecrypt');
-    const scalar = cryptoTools.HEDecrypt(this.he.privKey, ciphertext);
-    console.timeEnd('HEDecrypt');
-    return { unpacked_private_scalar: scalar.toString() };
-  }
+    /**
+     * Everything that must hold before a key is released, except the release itself. Throws with
+     * the reason if the request is not valid. Returns the request hash.
+     *
+     * A caller that stores unsealing records should store the request after this succeeds and
+     * before calling `release`.
+     */
+    async verify_unseal_request(request: UnsealRequest): Promise<string> {
+        const fields = new seal.PackageFields(getBytes(request.body));
+        if (fields.chainId !== await this.get_chain_id()) throw new Error("Package is for another chain");
+        if (getAddress(hexlify(fields.processorId)) !== await this.signer.getAddress()) {
+            throw new Error("Package is not from this processor");
+        }
 
-  //TODO make this run in an SGX/TEE environment
-  //This is probably the only function that is required to be run in an SGX/TEE environment
-  //The reason to this is for operational security and secure that the randomness doesn't leave the environment
-  async process_seal_request(request: SingleSealRequest): Promise<SingleSealRequestResponse> {
-    const commitments: cryptoTools.SealCommitments = {
-      severed: BigInt(request.hashed_reveal_value_preimage),
-      metadataCommit: BigInt(request.hashed_metadata_root),
-      unsealRootCommit: BigInt(request.hashed_unseal_condition_root),
-    };
-    for (const [k, v] of Object.entries(commitments)) {
-      if (v < 0n || v >= cryptoTools.FIELD_MODULUS) throw new Error(`Seal request ${k} is not a field element`);
+        // The chain must start with the opening step, on the openings of this package. That step
+        // checks the openings against the commitments; here its inputs are tied to the package.
+        const [first, second] = request.unseal_proof_actions;
+        if (!first || first.action !== ACTION_PREPARE_NEXT_PROOF
+            || getAddress(first.params.verifier_address) !== getAddress(this.config.opening_verifier)
+            || first.params.verifier_must_be_true !== true
+            || !second || second.action !== ACTION_CHAIN_PROOF_VERIFY) {
+            throw new Error("The condition path does not start with the opening step");
+        }
+        const expected = openingPublicSignals(request.openings, request.body);
+        const given = request.public_signals[0] ?? [];
+        if (given.length !== expected.length || !expected.every((v, i) => sameWord(v, given[i]))) {
+            throw new Error("The opening step is not on the openings of this package");
+        }
+        if ((request.proofs[0] ?? "").toLowerCase() !== openingProof(request.openings).toLowerCase()) {
+            throw new Error("The opening step does not carry the openings of this request");
+        }
+
+        if (request.proofs.length !== request.public_signals.length) {
+            throw new Error("One list of public signals per proof is required");
+        }
+
+        // The path must prove the reveal value published, in a data stream this processor accepts.
+        if (this.config.anchor) {
+            const streams = anchoredDataStreams(request.unseal_proof_actions, request.public_signals.map((s) => s.length),
+                { opening_verifier: this.config.opening_verifier, ...this.config.anchor });
+            const accepted = this.config.data_streams?.map((a) => getAddress(a));
+            if (!streams.some((s) => !accepted || accepted.includes(s))) {
+                throw new Error(streams.length === 0
+                    ? "The condition path does not prove the reveal value published in a data stream"
+                    : `The reveal value is published in a data stream this processor does not accept: ${streams.join(", ")}`);
+            }
+        }
+
+        // Replay the path. `pathHash` is what the actions commit to; the replay must reach it.
+        const collection = new GenericVerifyCollection([], this.config.chained_proof, this.config.chained_proof,
+            request.unseal_proof_actions, this.signer.provider!, this.signer);
+        await collection.initialize();
+        const proofBytes = request.proofs.map((p) => hexToBytes(p.slice(2)));
+        const pathHash = await collection.getUnsealRoot(true, proofBytes, request.public_signals);
+        const replayed = await collection.verifySolidity(false, "", proofBytes, request.public_signals);
+        if (!sameWord(pathHash, replayed)) {
+            throw new Error(`Invalid chained proof: expected ${pathHash} but got ${replayed}`);
+        }
+
+        // The path must be one of the paths the package is bound to.
+        const root = pathProofRoot(pathHash, request.unseal_root_proof);
+        if (!sameWord(root, request.openings.unseal_root)) {
+            throw new Error(`The condition path is not under the committed unseal root: ${toPaddedHex(BigInt(root))}`);
+        }
+        return unsealRequestHash(request);
     }
-    const share = cryptoTools.generateRandom248BitNumber();
-    const original = cryptoTools.HEEncrypt(share, this.he.pubKey);
-    const cpk = cryptoTools.mulBase(share);
-    const random = cryptoTools.generateRandom248BitNumber();
-    const signature = cryptoTools.schnorrSign(this.signing.privKey,
-      cryptoTools.hashTools.sealMessage(original, cpk, commitments, random));
-    const flat = cryptoTools.ciphertextToFlat(original);
 
-    return {
-      address: request.address,
-      circuit_id: request.circuit_id,
-      cyphertexts: pad16(flat.cyphertexts),
-      empheral_keys: pad16(flat.empheral_keys),
-      signature_s: signature.s.toString(),
-      signature_Rx: signature.R[0].toString(),
-      signature_Ry: signature.R[1].toString(),
-      new_public_key: cpk.map(toDec) as [string, string],
-      severed_commitment_random_value: random.toString(),
-      hashed_unseal_condition_root: request.hashed_unseal_condition_root.toString(),
-      hashed_metadata_root: request.hashed_metadata_root.toString(),
-    };
-  }
+    /** Releases the one-time keys and signs the receipt. Call only after `verify_unseal_request`. */
+    async release(request: UnsealRequest, requestHash: string): Promise<UnsealResponse> {
+        const released = await this.backend.release(request, requestHash);
+        const packageHash = hexlify(new seal.PackageFields(getBytes(request.body)).hash);
+        const receipt_signature = await this.signer.signTypedData(sealDomain(await this.get_chain_id()), RELEASE_RECEIPT_TYPES,
+            { packageHash, keysHash: released.keys_hash, requestHash });
+        return { ...released, receipt_signature };
+    }
+
+    async process_unseal_request(request: UnsealRequest): Promise<UnsealResponse> {
+        return this.release(request, await this.verify_unseal_request(request));
+    }
+
+    /**
+     * The one-time private keys of a request's package in the clear (130 bytes, hex), for posting
+     * on-chain in a forced execution (`SlashingAuthority.postCurveKey` / `postLatticeKey`).
+     *
+     * The request is verified like any other. The key backend only ever releases to a reply key,
+     * so this draws its own, lets the backend release to it, and opens the reply. Posting the
+     * result publishes the keys: do it only when a forced execution demands them.
+     */
+    async release_for_chain(request: UnsealRequest): Promise<string> {
+        const reply = seal.replyKeygen();
+        const own: UnsealRequest = { ...request, reply_key: hexlify(reply.slice(130)) };
+        const requestHash = await this.verify_unseal_request(own);
+        const released = await this.backend.release(own, requestHash);
+        return hexlify(seal.openReply(reply.slice(0, 130), getBytes(own.body), getBytes(requestHash), getBytes(released.reply)));
+    }
 }

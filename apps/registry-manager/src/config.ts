@@ -14,9 +14,9 @@
 import dotenv from "dotenv";
 dotenv.config();
 
-import type { ProcessorConfig } from "@nihilium/registry";
-import type { DatastreamConfig } from "@nihilium/registry";
-import { registryContracts } from "@nihilium/registry";
+import type { ProcessorClass, ProcessorConfig } from "@nihilium-pq/registry";
+import type { DatastreamConfig } from "@nihilium-pq/registry";
+import { HYBRID_KEY_LENGTH, registryContracts } from "@nihilium-pq/registry";
 import { ZeroAddress, getAddress, isAddress } from "ethers";
 
 function requireEnv(name: string): string {
@@ -29,11 +29,43 @@ function opt(name: string, fallback = ""): string {
   return process.env[name] ?? fallback;
 }
 
-function splitKeys(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+/** `PROCESSOR_CLASS`: where the operator says the hybrid key is held. */
+function processorClass(): ProcessorClass {
+  const raw = opt("PROCESSOR_CLASS", "guardian").trim().toLowerCase() || "guardian";
+  if (raw !== "guardian" && raw !== "tee") {
+    throw new Error(`PROCESSOR_CLASS must be "guardian" or "tee", not "${raw}"`);
+  }
+  return raw;
+}
+
+/** `PROCESSOR_PLATFORM`: the enclave platform tag of a "tee" key; the registry stores it as a bytes32 string. */
+function processorPlatform(cls: ProcessorClass): string {
+  const raw = opt("PROCESSOR_PLATFORM").trim();
+  if (raw === "") return "";
+  if (cls !== "tee") {
+    throw new Error("PROCESSOR_PLATFORM is only stated for PROCESSOR_CLASS=tee; unset it or set the class");
+  }
+  if (!/^[\x20-\x7e]{1,31}$/.test(raw)) {
+    throw new Error("PROCESSOR_PLATFORM must be at most 31 printable ASCII characters (e.g. tdx)");
+  }
+  return raw;
+}
+
+/**
+ * `PROCESSOR_HYBRID_VERIFYING_KEY`: the key service's hybrid verifying key, for when the node's
+ * `/identity` cannot be reached. Public material. Returned 0x-prefixed, or undefined when unset.
+ */
+function hybridVerifyingKeyFromEnv(): string | undefined {
+  const raw = opt("PROCESSOR_HYBRID_VERIFYING_KEY").trim();
+  if (raw === "") return undefined;
+  const hex = raw.startsWith("0x") || raw.startsWith("0X") ? raw.slice(2) : raw;
+  if (!/^[0-9a-fA-F]*$/.test(hex) || hex.length !== HYBRID_KEY_LENGTH * 2) {
+    throw new Error(
+      `PROCESSOR_HYBRID_VERIFYING_KEY must be ${HYBRID_KEY_LENGTH} bytes of hex ` +
+        `(the hybrid_verifying_key the processor reports at /identity)`
+    );
+  }
+  return "0x" + hex.toLowerCase();
 }
 
 // ---------------------------------------------------------------------------
@@ -75,10 +107,13 @@ export function getProcessorConfig(): ProcessorConfig {
     );
   }
 
+  const cls = processorClass();
+
   return {
     ethPrivateKey:      requireEnv("PROCESSOR_PRIVATE_KEY"),
-    hePrivateKeys:      splitKeys(opt("PROCESSOR_HE_PRIVATE_KEYS")),
-    signingPrivateKeys: splitKeys(opt("PROCESSOR_SIGNING_PRIVATE_KEYS")),
+    hybridVerifyingKey: hybridVerifyingKeyFromEnv(),
+    processorClass:     cls,
+    platform:           processorPlatform(cls),
     rpcEndpoint:        getRpcUrl(),
     contractAddress,
     gracePeriodSeconds: parseInt(opt("PROCESSOR_GRACE_PERIOD_SECONDS", "86400"), 10),
@@ -126,7 +161,6 @@ export function getDatastreamConfig(opts: { requireContract?: boolean } = {}): D
 
   return {
     ethPrivateKey:      requireEnv("DATASTREAM_PRIVATE_KEY"),
-    signingPrivateKeys: splitKeys(opt("DATASTREAM_SIGNING_PRIVATE_KEYS")),
     rpcEndpoint:        getRpcUrl(),
     contractAddress,
     datastreamContract: getAddress(rawStream),

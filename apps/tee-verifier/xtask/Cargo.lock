@@ -2935,7 +2935,7 @@ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
 name = "tee-attest"
-version = "2.3.0"
+version = "3.0.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -2948,7 +2948,7 @@ dependencies = [
 
 [[package]]
 name = "tee-policy"
-version = "2.3.0"
+version = "3.0.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -3442,7 +3442,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "2.3.0"
+version = "3.0.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",

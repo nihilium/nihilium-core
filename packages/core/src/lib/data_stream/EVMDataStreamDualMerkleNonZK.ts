@@ -6,7 +6,7 @@ import { toPaddedHex, keccakTreeHasher, createKeccakMerkelTree, signDataInsertRe
 import { GlobalLeafEntry, IDataStreamPersistence, OnChainPublishingState } from "../persistence/types";
 import { Signer } from "ethers";
 
-import { cryptoTools } from "@nihilium/zkp-circuits";
+import { cryptoTools } from "@nihilium-pq/zkp-circuits";
 import { EmpheralDualMerkleTreeWrapper } from "../contract_wrappers/EmpheralDualMerkleTreeWrapper";
 
 

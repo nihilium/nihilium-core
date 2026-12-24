@@ -19,10 +19,6 @@ pub const MONTGOMERY_B: &str = "254657605660819464224124450277092271885795647471
 pub const SUBGROUP_ORDER_BITS: u32 = 253;
 pub const COFACTOR: u64 = 4;
 
-pub const DLOG_BITS_PER_CHUNK: u32 = 31;
-pub const DLOG_NUM_CHUNKS: u32 = 8;
-pub const DLOG_DECODE_BITS: u32 = 32;
-
 pub mod domain {
     pub const CT_EPHEMERAL: u64 = 2;
     pub const CT_POINTS: u64 = 1;
@@ -56,12 +52,8 @@ pub mod domain {
 }
 
 pub mod tag {
-    pub const DLEQ: &str = "nihilium/NIH-BLS12381-BANDERSNATCH-P2T3-v1/dleq/v1";
-    pub const DTE: &str = "nihilium/NIH-BLS12381-BANDERSNATCH-P2T3-v1/dte/v1";
-    pub const ECIES: &str = "nihilium/NIH-BLS12381-BANDERSNATCH-P2T3-v1/ecies/v1";
     pub const KEYDERIV: &str = "nihilium/NIH-BLS12381-BANDERSNATCH-P2T3-v1/keyderiv/v1";
     pub const REGISTRY_POK: &str = "nihilium/NIH-BLS12381-BANDERSNATCH-P2T3-v1/registry-pok/v1";
-    pub const SCHNORR_NONCE: &str = "nihilium/NIH-BLS12381-BANDERSNATCH-P2T3-v1/schnorr-nonce/v1";
 }
 
 pub const P2_T: usize = 3;

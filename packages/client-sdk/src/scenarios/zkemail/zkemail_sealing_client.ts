@@ -1,4 +1,5 @@
-import * as nhsdk from "@nihilium/core";
+import * as nhsdk from "@nihilium-pq/core";
+import { hexlify, randomBytes } from "ethers";
 import { getFullDatastreams, getFullProcessors } from "../../lib/endpoint-selection";
 import { hashEmailAddress } from "./email_hash";
 import collectionJson from "./zk-email-full.json";
@@ -16,15 +17,17 @@ export type ZKEmailSealingOptions = {
      * a later unseal knows where to go without being told again.
      */
     emailServiceUrl?: string;
-    /** k — how many processors must cooperate to recover the vault. */
+    /** k: how many processors must cooperate to recover the vault. */
     threshold: number;
     /** Network the verifier contract addresses are resolved from. */
     network: number;
-    /** n — how many processors to seal with. Defaults to `threshold`. */
+    /** The chain the unseal conditions are evaluated on. Defaults to `network`. */
+    chainId?: number | bigint;
+    /** n: how many processors to seal with. Defaults to `threshold`. */
     processorCount?: number;
-    /** m — lanes per member in the combinatorial threshold search. */
-    searchWidth?: number;
     payment?: nhsdk.PaymentProvider;
+    /** Local development only: accept processors whose registry entry carries no hybrid key id. */
+    allowUnregisteredProcessorKeys?: boolean;
     /** Explicit endpoints; when omitted they are selected from the registry. */
     processors?: nhsdk.types.ProcessorEndpoint[];
     dataStreams?: nhsdk.IDualDataStream[];
@@ -32,8 +35,7 @@ export type ZKEmailSealingOptions = {
     moduleLibrary?: nhsdk.ModuleLibraryType;
     onProgress?: (message: string) => void;
     /**
-     * Structured sealing progress. Sealing runs one ZK proof per processor, so a k-of-n seal is k
-     * multi-second proofs; this is what a caller drives a progress bar from. Its wording-free
+     * Structured sealing progress: what a caller drives a progress bar from. The wording-free
      * counterpart of onProgress, which is derived from the same events.
      */
     onSealProgress?: (event: nhsdk.SealProgressEvent) => void;
@@ -44,15 +46,15 @@ export type ZKEmailSealingOptions = {
  * own completion is reported by the caller). Kept next to the option so the two never drift.
  */
 function describeSealProgress(event: nhsdk.SealProgressEvent): string | undefined {
-    // 1-based for display: "share 1 of 3" reads correctly, "share 0 of 3" does not.
-    const share = `share ${(event.processor_index ?? 0) + 1} of ${event.processor_count}`;
+    // 1-based for display: "processor 1 of 3" reads correctly, "processor 0 of 3" does not.
+    const share = `processor ${(event.processor_index ?? 0) + 1} of ${event.processor_count}`;
     switch (event.stage) {
         case nhsdk.SealProgressStage.RequestingCommitment:
-            return `Requesting commitment for ${share}...`;
-        case nhsdk.SealProgressStage.ProvingShare:
-            return `Proving ${share}...`;
-        case nhsdk.SealProgressStage.ThresholdExpansion:
-            return `Building threshold paths (${event.combinations} combinations)...`;
+            return `Requesting keys from ${share}...`;
+        case nhsdk.SealProgressStage.CheckingPackage:
+            return `Checking the package of ${share}...`;
+        case nhsdk.SealProgressStage.Encrypting:
+            return `Encrypting the vault seed (${event.subsets} qualifying groups)...`;
         case nhsdk.SealProgressStage.Assembling:
             return "Assembling the seal...";
         default:
@@ -69,10 +71,10 @@ type ZKEmailSealScenarioState = {
  * ZKEmail + HashTie sealing scenario — the counterpart of ZKEmailUnsealingClient, and the other half
  * of the flow the forgot-my-password front end drives.
  *
- * Sealing produces a vault keypair: the private key is protected by the k-of-n threshold and dropped,
- * and the public key is published on the seal. The value the caller passes is encrypted *to that
+ * Sealing produces a vault seed: the seed is protected by the k-of-n threshold and dropped, and the
+ * vault's public key is published on the seal. The value the caller passes is encrypted *to that
  * public key*, which is why more data can be added to the same vault later with encryptForVault and
- * no unseal — see `seal()`.
+ * no unseal (see `seal()`).
  *
  * The unseal conditions come from zk-email-full.json
  * ([opening -> HashTie -> ZKEmail]); the recovery email's hash is the one user input they require.
@@ -95,9 +97,7 @@ export class ZKEmailSealingClient extends nhsdk.NihiliumSealingClient {
             dataStreams,
             template,
             opts.threshold,
-            opts.payment,
-            undefined,
-            opts.searchWidth,
+            { chainId: opts.chainId ?? opts.network, paymentProvider: opts.payment },
         );
         this.email = opts.email;
         this.emailServiceUrl = opts.emailServiceUrl?.replace(/\/+$/, "");
@@ -124,7 +124,8 @@ export class ZKEmailSealingClient extends nhsdk.NihiliumSealingClient {
             throw new Error(`processorCount (${count}) must be >= threshold (${opts.threshold})`);
         }
 
-        const processors = opts.processors ?? (await getFullProcessors()).slice(0, count);
+        const processors = opts.processors
+            ?? (await getFullProcessors({ allowUnregisteredKey: opts.allowUnregisteredProcessorKeys })).slice(0, count);
         if (processors.length < opts.threshold) {
             throw new Error(
                 `Need at least ${opts.threshold} processors to seal, found ${processors.length}`);
@@ -170,11 +171,11 @@ export class ZKEmailSealingClient extends nhsdk.NihiliumSealingClient {
      * Seal `value` into a new vault. Returns the NihiliumSeal, which carries the vault public key, the
      * encrypted value and the recovery email — everything the unsealing client needs later.
      *
-     * The value is encrypted to the vault public key, not to a key the caller holds, so this client
-     * never sees the vault private key: only a k-of-n unseal brings it back.
+     * The value is encrypted to the vault public key, not to a key the caller holds: once the seal
+     * exists the vault seed is gone from this client, and only a k-of-n unseal brings it back.
      */
     async seal(value: string | Uint8Array, metadataRoot?: bigint): Promise<nhsdk.types.NihiliumSeal> {
-        const metadata_root = metadataRoot ?? nhsdk.cryptoTools.generateRandom248BitNumber();
+        const metadata_root = metadataRoot ?? BigInt(hexlify(randomBytes(32)));
         const dataStreamAddress = this.dataStreams[0].getAddress();
         if (!dataStreamAddress) {
             throw new Error(

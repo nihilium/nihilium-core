@@ -1,5 +1,5 @@
 
-import { promises as fs } from 'fs';
+import { mkdirSync, promises as fs } from 'fs';
 import path from 'path';
 import MerkleTree from 'fixed-merkle-tree';
 import { GlobalLeafEntry, IDataStreamPersistence, OnChainPublishingState } from './types';
@@ -18,13 +18,11 @@ export class DataStreamFilePersistence implements IDataStreamPersistence {
     private lv_index_db: Level<string, number[]>;
     constructor(folderPath: string, createMerkelTree: (depth: number, leaves: string[]) => Promise<MerkleTree> = createKeccakMerkelTree) {
         this.folderPath = folderPath;
+        // Synchronous on purpose: a constructor cannot await, and the first write (the publishing state,
+        // during initialize) otherwise races the creation of the folder.
+        mkdirSync(this.folderPath, { recursive: true });
         this.lv_index_db = new Level(path.join(this.folderPath, this.LV_INDEX_DB));
-        this.ensureFolderExists();
         this.createMerkelTree = createMerkelTree;
-    }
-
-    private async ensureFolderExists(): Promise<void> {
-        await fs.mkdir(this.folderPath, { recursive: true });
     }
 
     async getIndexedLocalLeaf(leaf: string): Promise<[number, number][]> {

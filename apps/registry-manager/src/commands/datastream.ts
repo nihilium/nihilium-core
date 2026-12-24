@@ -5,8 +5,6 @@
  *   datastream status
  *   datastream register
  *   datastream metadata update
- *   datastream keys list
- *   datastream keys deactivate <keyId>
  *   datastream stake list
  *   datastream stake add [token] <amount>
  *   datastream stake signal [token] <amount>
@@ -19,7 +17,6 @@ import { getDatastreamConfig } from "../config";
 import * as lib from "../lib/datastream";
 import {
   printDatastreamStatus,
-  printDatastreamKeyTable,
   printStakeTable,
   printSpinner,
   printSuccess,
@@ -30,7 +27,6 @@ import {
   confirmStakeAdd,
   confirmStakeSignal,
   confirmStakeFinalize,
-  confirmDeactivateKey,
   confirmMetadataUpdate,
 } from "../ui/confirm";
 
@@ -46,9 +42,8 @@ export function builder(yargs: Argv): Argv {
     .command(statusCmd)
     .command(registerCmd)
     .command(metadataCmd)
-    .command(keysCmd)
     .command(stakeCmd)
-    .demandCommand(1, "Specify an action: status | register | metadata | keys | stake")
+    .demandCommand(1, "Specify an action: status | register | metadata | stake")
     .strict();
 }
 
@@ -63,7 +58,7 @@ export async function handler(_argv: unknown): Promise<void> {
 
 const statusCmd = {
   command:  "status",
-  describe: "Show registration status, metadata, keys, and stake",
+  describe: "Show registration status, metadata, and stake",
   handler:  async () => {
     const cfg = getDatastreamConfig();
     const stop = printSpinner("Fetching on-chain state…");
@@ -88,14 +83,14 @@ const statusCmd = {
 
 const registerCmd = {
   command:  "register",
-  describe: "Register DATASTREAM_CONTRACT_ADDRESS under this operator and upload all configured keys (idempotent for the same contract)",
+  describe: "Register DATASTREAM_CONTRACT_ADDRESS under this operator (idempotent for the same contract)",
   handler:  async () => {
     const cfg = getDatastreamConfig({ requireContract: true });
     const stop = printSpinner("Registering datastream…");
     try {
       await lib.registerDatastream(cfg);
       stop();
-      printSuccess("Datastream registered and all keys uploaded.");
+      printSuccess("Datastream registered.");
     } catch (e) {
       stop();
       printException(e);
@@ -137,75 +132,6 @@ const metadataCmd = {
     y
       .command(metadataUpdateCmd)
       .demandCommand(1, "Specify an action: update")
-      .strict(),
-  handler: () => undefined,
-};
-
-// ---------------------------------------------------------------------------
-// datastream keys
-// ---------------------------------------------------------------------------
-
-const keysListCmd = {
-  command:  "list",
-  describe: "List all registered signing keys",
-  builder:  (y: Argv) =>
-    y.option("all", {
-      alias:    "a",
-      type:     "boolean",
-      default:  false,
-      describe: "Show inactive keys too",
-    }),
-  handler: async (argv: { all: boolean }) => {
-    const cfg = getDatastreamConfig();
-    const stop = printSpinner("Loading keys…");
-    try {
-      const keys = argv.all ? await lib.getAllKeys(cfg) : await lib.getActiveKeys(cfg);
-      stop();
-      if (keys.length === 0) {
-        printInfo(argv.all ? "No keys registered." : "No active keys found.");
-      } else {
-        printDatastreamKeyTable(keys);
-      }
-    } catch (e) {
-      stop();
-      printException(e);
-      process.exit(1);
-    }
-  },
-};
-
-const keysDeactivateCmd = {
-  command:  "deactivate <keyId>",
-  describe: "Deactivate a registered signing key",
-  builder:  (y: Argv) =>
-    y.positional("keyId", { type: "string", describe: "bytes32 key ID (0x…)" }),
-  handler: async (argv: { keyId: string | undefined }) => {
-    const keyId = argv.keyId!;
-    const cfg = getDatastreamConfig();
-    const ok  = await confirmDeactivateKey(keyId);
-    if (!ok) { printInfo("Aborted."); return; }
-
-    const stop = printSpinner("Deactivating key…");
-    try {
-      await lib.deactivateKey(cfg, keyId);
-      stop();
-      printSuccess(`Key ${keyId} deactivated.`);
-    } catch (e) {
-      stop();
-      printException(e);
-      process.exit(1);
-    }
-  },
-};
-
-const keysCmd = {
-  command:  "keys <action>",
-  describe: "Manage registered signing keys",
-  builder:  (y: Argv) =>
-    y
-      .command(keysListCmd)
-      .command(keysDeactivateCmd)
-      .demandCommand(1, "Specify an action: list | deactivate")
       .strict(),
   handler: () => undefined,
 };

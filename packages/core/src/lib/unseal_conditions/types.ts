@@ -7,7 +7,6 @@ import { ACTION_PREPARE_NEXT_PROOF } from "./ChainedProof";
 import { ProvingStateV2 as ProvingState } from "./ChainedProofV2";
 import { ChainedProofV2 as ChainedProof } from "./ChainedProofV2";
 import { ProcessorEndpoint } from "../../types/protocol/common";
-import { cryptoTools } from "@nihilium/zkp-circuits";
 
 import { toPaddedHex } from "../utils";
 
@@ -149,9 +148,8 @@ export abstract class CompiledChainedProofCollection {
             }
             console.log('Solidity dryrun',action.action, proof_state.current_hash)
         }
-        console.log('Solidity dryrun final root: ', toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS))
-        //TODO make sure it is within field
-        return toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS)
+        // The path hash as the contract computes it: a full 32-byte Keccak value, not reduced.
+        return toPaddedHex(BigInt(proof_state.current_hash))
     }
 
     async getUnsealRoot(dryrun: boolean = true, proofs: any[] = [], public_inputs: any[][] = []): Promise<string> {
@@ -204,7 +202,6 @@ export abstract class CompiledChainedProofCollection {
         // }
 
       
-        // return toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS);
     }
 
     getProofOrder(): string[] {

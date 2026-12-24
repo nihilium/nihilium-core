@@ -3,7 +3,7 @@ import chai from "chai";
 import chaiAsPromised from "chai-as-promised";
 chai.use(chaiAsPromised);
 
-import * as nhsdk from "@nihilium/core";
+import * as nhsdk from "@nihilium-pq/core";
 
 /**
  * "Now" from a proving perspective. Every timestamp a module writes into a public signal has to be the
@@ -49,7 +49,7 @@ describe("NihiliumUnsealingClient proving timestamp", () => {
     function sealOf(revealValues: string[]): nhsdk.types.NihiliumSeal {
         return {
             packages: revealValues.map((reveal_value) => ({ public_package: { reveal_value } })),
-            fdt_seal: { threshold: revealValues.length },
+            ciphertext: "0x", access: { subsets: [revealValues.map((_, i) => i)] },
         } as unknown as nhsdk.types.NihiliumSeal;
     }
 

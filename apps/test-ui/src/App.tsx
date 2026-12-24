@@ -10,7 +10,7 @@ import {
   Snackbar
 } from '@mui/material';
 import { CloudUpload, Download, Settings, CheckCircle } from '@mui/icons-material';
-import { getDefaultSealingProcess, getDefaultUnsealingProcess, getProcessorEndpoint, getFullDatastreams, getFullProcessors, nhsdk} from '@nihilium/client-sdk';
+import { getDefaultSealingClient, getDefaultUnsealingClient, encryptForVault } from '@nihilium-pq/client-sdk';
 
 const App: React.FC = () => {
   const [files, setFiles] = useState<File[]>([]);
@@ -18,78 +18,33 @@ const App: React.FC = () => {
   const [snackbarOpen, setSnackbarOpen] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState('');
 
+  // Seals and unseals in a loop against the processors and data stream the API lists: a 1-of-1
+  // seal, a message encrypted to its vault key, an unseal, and a check that the message comes back.
   const handleButton1Click = async () => {
     var success = 0;
     var failed = 0;
-    var dataStreams = await getFullDatastreams();
-    var processors = await getFullProcessors();
-    for(var dataStream of dataStreams) {
-      await dataStream.initialize();
-    }
-   
     while(true) {
-      var secret = nhsdk.cryptoTools.generateRandom248BitNumber()
-      var metadata_root = nhsdk.cryptoTools.generateRandom248BitNumber()
-      const clientSealingProcess = await getDefaultSealingProcess()
-      await clientSealingProcess.initialize(secret, metadata_root, {}, {["datastream"]: dataStreams[0].getAddress()})
-      var res = await clientSealingProcess.request_commitment_to_processor()
-      console.log(res)
-      var unsealingProcess = await getDefaultUnsealingProcess(res)
-      await unsealingProcess.initialize()
-      var unsealingResult = await unsealingProcess.publish_reveal_value()
-      var counter = 0
-      while(true) {
-        var provable = await unsealingProcess.reveal_value_published();
-        await new Promise(resolve => setTimeout(resolve, 500));
-        counter++;
-        if(counter % 50){
-          console.log("Counter: " + counter);
+      try {
+        const sealing = await getDefaultSealingClient({ threshold: 1 });
+        const seal = await sealing.start_sealing(BigInt(Date.now()));
+        const message = `test ${Date.now()}`;
+        const blob = await encryptForVault(seal.vault_public_key!, message);
+        const unsealing = await getDefaultUnsealingClient(JSON.parse(JSON.stringify(seal)));
+        await unsealing.start_unsealing();
+        const recovered = await unsealing.decrypt_vault_blob_to_string(blob);
+        if(recovered === message) {
+          success++;
+        } else {
+          failed++;
         }
-        if(provable) {
-          break;
-        }
-        
-      }
-      var proofs: any[] = []
-    var public_inputs: any[][] = []
-    var proof_index = 0;
-    const modules = unsealingProcess.getModulesForPath(proof_index);
-    const data_stream = new nhsdk.DataStreamClient(res.public_package.data_stream_urls[0]);
-    const processor_endpoint = await getProcessorEndpoint(res.public_package.processor_url);
-    for(var module of modules) {
-      switch(module.compiled_module.module_name) {
-        case "DefaultAnchoredOpeningModule":
-          var typedModule = module.module as nhsdk.standardModules.DefaultAnchoredOpeningProofModule;
-          var result = await typedModule.produce_proofs(data_stream, processor_endpoint,
-            res.private_package.proof, res.private_package.public_signals);
-          for(var proof of result.proofs) {
-            proofs.push(proof);
-          }
-          for(var public_input of result.public_inputs) {
-            public_inputs.push(public_input);
-          }
-          break;
-      }
-    }
-     const unseal_response = await unsealingProcess.unseal_request_to_processor(proof_index, proofs, public_inputs);
-      //await validatedSigHeAddCircuit.init()
-      // var testtesta = await validatedSigHeAddCircuit.verifyProof(unseal_request.proof)
-      // var testtest = await o.verify(unseal_request.proof.proof, unseal_request.proof.publicInputs);
-      //const unseal_response = await processor.process_unseal_request(unseal_request);
-      const unsealed_value = await unsealingProcess.process_unseal_response(unseal_response);
-      console.log("Unsealed value: " + unsealed_value)
-      console.log("Unsealed value: " + secret)
-      if(unsealed_value == secret) {
-        success++;
-      }else{
+      } catch (error) {
+        console.error(error);
         failed++;
       }
       setSnackbarMessage(`Success: ${success} Failed: ${failed}`);
       console.log("Success: " + success + " Failed: " + failed);
       setSnackbarOpen(true);
     }
-    
-    setSnackbarOpen(true);
   };
 
   const handleButton2Click = () => {

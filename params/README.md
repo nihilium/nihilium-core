@@ -6,7 +6,7 @@ here by `nihilium-codegen`.
 
 | File | Contents |
 |---|---|
-| `suite.toml` | The active suite: its id, its name, which field/curve/hash it uses, and the dlog chunking. |
+| `suite.toml` | The active suite: its id, its name, which field/curve/hash it uses. |
 | `field/*.toml` | Circuit / Groth16 scalar field (BLS12-381 Fr). |
 | `curve/*.toml` | Embedded curve (Bandersnatch, twisted Edwards form, prime-order subgroup). |
 | `hash/poseidon2/<source>/` | Vendored Poseidon2 instance, pinned by sha256. Includes the upstream KATs and `SOURCE.md`. |
@@ -40,7 +40,7 @@ here by `nihilium-codegen`.
   - The output is `s0` after the last permutation.
   - Every input must be canonical (`< p`); non-canonical inputs are rejected, never reduced.
   - Because the input length is in the IV, no padding is needed.
-- **String tags:** `nihilium/<suite name>/<tag>/v1`, used by HKDF, the DLEQ/PoK challenges and similar.
+- **String tags:** `nihilium/<suite name>/<tag>/v1`, used by HKDF, the registry PoK challenge and similar.
   Each one is bound to the suite, so a proof made under one suite cannot be replayed under another.
 
 ## Switching parameters repo-wide

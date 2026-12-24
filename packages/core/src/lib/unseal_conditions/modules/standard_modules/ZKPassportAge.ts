@@ -16,7 +16,7 @@ export class ZKPassportAgeModule extends ZKPassportClaimModule {
             description: `
                 Gates an unseal on a ZKPassport age range the sealer states itself.
 
-                Seal with @nihilium/client-sdk/zkpassport's age: { min, max }, which commits the one
+                Seal with @nihilium-pq/client-sdk/zkpassport's age: { min, max }, which commits the one
                 leaf ZKPassport produces for that range -- (n, n) for an exact age, (0, n) for an
                 upper bound, (a, b) for a band. The holder's proof has to have used the matching
                 query, so pick the range the condition actually means.

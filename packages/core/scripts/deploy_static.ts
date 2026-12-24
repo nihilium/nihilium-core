@@ -466,15 +466,15 @@ async function main() {
     const chainedProofName = "ChainedProofV2";
     const chainedProofBytecode = getContractBytecode(`contracts/${chainedProofName}.sol/${chainedProofName}`);
     if (needsRedeployment(chainedProofName, chainedProofBytecode, existingDeployments, existingBytecodeMap)) {
-        // ChainedProofV2 takes two verifier addresses; both are the opening proof verifier.
+        // ChainedProofV2 takes two verifier addresses; both are the opening verifier.
         const chainedProof = await deployContract(
             chainedProofName,
             `contracts/${chainedProofName}.sol:${chainedProofName}`,
             wallet,
             gasPrice,
             nonce,
-            verifierAddresses["opening_proof"],
-            verifierAddresses["opening_proof"]
+            verifierAddresses["OpeningVerifier"],
+            verifierAddresses["OpeningVerifier"]
         );
         deploymentData[chainedProof.name] = {
             address: chainedProof.address,

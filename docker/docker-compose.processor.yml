@@ -15,17 +15,19 @@ services:
       - EVIDENCE_BACKENDS=[{"type":"local","path":"/data/e0","id":"e0"},{"type":"local","path":"/data/e1","id":"e1"},{"type":"local","path":"/data/e2","id":"e2"}]
       # Optional: EVIDENCE_ENCRYPTION_KEY=64_hex_chars_32_bytes
       # Optional: EVIDENCE_HEALTH_STRICT=true
-      # Add your required environment variables here:
-      # - PRIVATE_KEY=your_private_key
-      # - PRIVATE_KEY_HE=your_he_private_key
-      # - CHAINED_PROOF_CONTRACT_ADDRESS=contract_address
+      # Add your required environment variables here (see apps/processor/.env.example):
+      # - PROCESSOR_PRIVATE_KEY=staked_ethereum_identity_private_key
+      # - PROCESSOR_SIGNING_SEED=32_bytes_hex      # hybrid signing key of the key service
+      # - PROCESSOR_STORAGE_KEY=32_bytes_hex       # wraps one-time keys; back it up, losing it loses every package
+      #   Or, with the key service in an enclave, instead of the two secrets:
+      # - PROCESSOR_KEY_SERVICE_URL=http://enclave:8080
       # - RPC_URL=https://primary.example/rpc,https://backup1.example/rpc,https://backup2.example/rpc
       #   Comma-separated: the first endpoint carries all traffic, the rest are
       #   rotating fallbacks used while an earlier one errors out.
       # - RPC_TIMEOUT_MS=15000
       # - RPC_COOLDOWN_MS=30000
-      # - CHAIN_ID=1337
-      # - OPENING_PROOF_ADDRESS=opening_proof_address
+      # - CHAIN_ID=11155111
+      #   Contract addresses come from the deployment file of @nihilium-pq/core for CHAIN_ID.
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3006/health"]

@@ -10,7 +10,7 @@
 import { detectEnvironment, resolvePath, loadAsArrayBuffer } from './wasm-loader';
 import type { CircuitConfigCircom, CircuitWrapper, ProofOptions, ProverBackendName } from './types/circuit_wrapper';
 import { createBackend, getDefaultProverBackend, type Groth16Backend } from './provers';
-import { Groth16Verifier } from '@nihilium/crypto-rs';
+import { Groth16Verifier } from '@nihilium-pq/crypto-rs';
 
 // Node.js specific imports - only available in Node.js environment
 let fs: any, path: any, https: any, http: any, URL: any;
@@ -100,7 +100,7 @@ export class WrappedCircomCircuit implements CircuitWrapper<any> {
 
   /**
    * Create a circuit from a local `scripts/build_circuit.sh` output directory (Node): `<dir>/<name>_js/<name>.wasm`,
-   * `<dir>/<name>.arkkey`, `<dir>/<name>.arkvk`. The prover wasm defaults to the installed `@nihilium/groth16-ark`.
+   * `<dir>/<name>.arkkey`, `<dir>/<name>.arkvk`. The prover wasm defaults to the installed `@nihilium-pq/groth16-ark`.
    */
   static fromLocalDir(dir: string, name: string, opts: { arkProverWasmPath?: string; arkProverWasmMtPath?: string } = {}): WrappedCircomCircuit {
     if (!path) throw new Error('fromLocalDir is only available in Node.js');
@@ -114,9 +114,9 @@ export class WrappedCircomCircuit implements CircuitWrapper<any> {
     });
   }
 
-  /** Path of a prover wasm build inside the installed @nihilium/groth16-ark package (Node). */
+  /** Path of a prover wasm build inside the installed @nihilium-pq/groth16-ark package (Node). */
   static installedProverWasm(build: 'pkg-web' | 'pkg-web-mt'): string {
-    const glue = require.resolve('@nihilium/groth16-ark/node');
+    const glue = require.resolve('@nihilium-pq/groth16-ark/node');
     return path.join(path.dirname(glue), '..', build, 'groth16_ark_bg.wasm');
   }
 

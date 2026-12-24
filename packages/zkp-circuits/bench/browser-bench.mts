@@ -8,7 +8,7 @@
  *
  * Run: node bench/browser-bench.mts      (cwd: packages/zkp-circuits; Node >= 23.6 for .mts)
  * Prereq: npm run build  in packages/groth16-ark; scripts/build_circuit.sh <circuit>; bench/gen-fixtures.ts
- * Env: BENCH_ITERS (10), BENCH_CIRCUITS ("hash_tie,opening_proof"), BENCH_VARIANTS ("ark-st,ark-mt"),
+ * Env: BENCH_ITERS (10), BENCH_CIRCUITS ("hash_tie"), BENCH_VARIANTS ("ark-st,ark-mt"),
  *      BENCH_THREADS (overrides navigator.hardwareConcurrency, which sizes the arkworks worker pool;
  *      default: all cores), CHROME_PATH (/usr/bin/google-chrome)
  */
@@ -24,7 +24,7 @@ const pkgRoot = path.join(here, "..");
 const repoRoot = path.join(pkgRoot, "..", "..");
 const ITERS = Number(process.env.BENCH_ITERS ?? 10);
 const WARMUP = 2;
-const CIRCUITS = (process.env.BENCH_CIRCUITS ?? "hash_tie,opening_proof").split(",");
+const CIRCUITS = (process.env.BENCH_CIRCUITS ?? "hash_tie").split(",");
 const VARIANTS = (process.env.BENCH_VARIANTS ?? "ark-st,ark-mt").split(",");
 const THREADS = process.env.BENCH_THREADS ? Number(process.env.BENCH_THREADS) : undefined;
 const LABELS: Record<string, string> = {
@@ -88,7 +88,7 @@ const server = await createServer({
         }),
     },
     resolve: { conditions: ["browser", "import", "module", "default"] },
-    optimizeDeps: { exclude: ["@nihilium/groth16-ark"], esbuildOptions: { target: "esnext" } },
+    optimizeDeps: { exclude: ["@nihilium-pq/groth16-ark"], esbuildOptions: { target: "esnext" } },
     worker: { format: "es" },
     build: { target: "esnext" },
     server: {

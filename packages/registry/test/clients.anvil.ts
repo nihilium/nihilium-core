@@ -1,7 +1,6 @@
 /**
- * ProcessorClient and DatastreamClient against a local anvil chain: registration, key registration with the
- * Bandersnatch proof of possession built in wasm (crypto-rs through @nihilium/zkp-circuits), idempotency, and
- * the derived keys matching what the processor derives from the same secrets. ConditionVerifierClient:
+ * ProcessorClient and DatastreamClient against a local anvil chain: registration, the processor's hybrid
+ * key id (registration, rotation, retirement) and idempotency. ConditionVerifierClient:
  * PURE / VIEW registration, aliases, and the same state read through the views and rebuilt from events.
  *
  *   forge build && npx ts-node --project test/tsconfig.json test/clients.anvil.ts
@@ -13,10 +12,10 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { ContractFactory, JsonRpcProvider, NonceManager, Wallet, type Signer } from "ethers";
-import { deriveKeypair } from "@nihilium/zkp-circuits";
-import { ProcessorClient, DatastreamClient, ConditionVerifierClient, keyId, isValidKey } from "../src";
+import { hexlify } from "ethers";
+import { ProcessorClient, DatastreamClient, ConditionVerifierClient, hybridKeyId } from "../src";
 
-const PORT = 8547;
+const PORT = Number(process.env.ANVIL_PORT ?? 8547);
 const RPC = `http://127.0.0.1:${PORT}`;
 // anvil's default mnemonic accounts 0..2 (public development keys)
 const DEPLOYER = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -53,73 +52,80 @@ async function deploy(path: string, signer: Signer, ...args: unknown[]): Promise
   return c.getAddress();
 }
 
-const secret = () => "0x" + randomBytes(32).toString("hex");
 const metadata = { name: "test", description: "", url: "http://localhost", tor: "" };
 
 async function main() {
   const anvil = await startAnvil();
   try {
     const provider = new JsonRpcProvider(RPC);
+    // ethers polls for receipts every 4 s by default; with 1 s blocks that is most of the run time
+    provider.pollingInterval = 200;
     const wallet = new Wallet(DEPLOYER, provider);
     const deployer = new NonceManager(wallet);
     const committee = wallet.address;
     const processorRegistry = await deploy("ProcessorRegistry.sol/ProcessorRegistry.json", deployer, committee, committee, committee);
     const datastreamRegistry = await deploy("DatastreamRegistry.sol/DatastreamRegistry.json", deployer, committee, committee, committee);
-    const stream = await deploy("ProcessorRegistryPoK.t.sol/MockDataStream.json", deployer);
+    const stream = await deploy("ProcessorRegistry.t.sol/MockDataStream.json", deployer);
 
     // ---------------------------------------------------------------- processor
-    const he = [secret(), secret()];
-    const signing = [secret()];
+    // Any 2725 bytes stand in for a hybrid verifying key here: the registry stores its hash and
+    // checks nothing else about it (test/disputes.anvil.ts uses real keys).
+    const hybridKey = () => hexlify(randomBytes(2725));
+    const first = hybridKey();
     const pc = new ProcessorClient({
-      ethPrivateKey: PROCESSOR, hePrivateKeys: he, signingPrivateKeys: signing,
+      ethPrivateKey: PROCESSOR, hybridVerifyingKey: first,
       rpcEndpoint: RPC, contractAddress: processorRegistry, metadata, gracePeriodSeconds: 3600,
     });
     await pc.init();
     await pc.register();
-    await pc.addAllKeys();
-    await pc.addAllKeys(); // idempotent: no second registration, no revert
+    await pc.register(); // idempotent
+    assert.equal(await pc.setHybridKey(), hybridKeyId(first));
+    await pc.setHybridKey(); // idempotent: no second registration, no revert
 
-    const info = await pc.getOnChainInfo();
-    assert.equal(info.keys.length, 3, "three keys registered");
-    const expected = [
-      ...he.map((s) => ({ kp: deriveKeypair(s, "he"), type: "HE" })),
-      ...signing.map((s) => ({ kp: deriveKeypair(s, "signing"), type: "Signing" })),
-    ];
-    for (const { kp, type } of expected) {
-      const id = keyId(kp.pubKey[0], kp.pubKey[1]);
-      const rec = info.keys.find((k) => k.keyId === id);
-      assert.ok(rec, `${type} key registered under the processor's derived public key`);
-      assert.ok(rec!.isActive);
-      assert.equal(rec!.keyType, type);
-      assert.ok(isValidKey(rec!.keyX, rec!.keyY));
-    }
-    const derived = await pc.derivePublicKey(he[0], "HE");
-    assert.deepEqual([derived.x, derived.y], deriveKeypair(he[0], "he").pubKey);
-    console.log("ProcessorClient: register + 3 keys (2 HE, 1 Signing) + idempotent re-add: ok");
+    let info = await pc.getOnChainInfo();
+    assert.equal(info.keys.length, 1, "one hybrid key registered");
+    assert.equal(info.activeKeyId, hybridKeyId(first));
+    assert.equal(info.keys[0].owner, pc.address);
+    assert.equal(info.keys[0].processorClass, "guardian");
+    assert.equal(info.keys[0].platform, "");
+    assert.equal(info.slashedAt, 0n);
+    assert.equal(info.stakeLockedUntil, 0n);
+
+    // Rotation: the new key becomes current, the old one is retired but keeps its owner.
+    const second = hybridKey();
+    await pc.setHybridKey(second, "tee", "tdx");
+    info = await pc.getOnChainInfo();
+    assert.equal(info.keys.length, 2);
+    assert.equal(info.activeKeyId, hybridKeyId(second));
+    assert.equal(info.keys[0].isActive, false);
+    assert.equal(info.keys[0].owner, pc.address);
+    assert.deepEqual([info.keys[1].processorClass, info.keys[1].platform], ["tee", "tdx"]);
+    assert.equal((await pc.getActiveKey())?.keyId, hybridKeyId(second));
+    await assert.rejects(pc.setHybridKey(first), /key already registered/, "a retired key does not come back");
+    await assert.rejects(pc.setHybridKey(hybridKey(), "guardian", "tdx"), /platform is only stated/);
+    assert.throws(() => hybridKeyId("0x1234"), /2725 bytes/);
+    await pc.deactivateKey(hybridKeyId(second));
+    await pc.deactivateKey(hybridKeyId(second)); // idempotent
+    assert.equal((await pc.getOnChainInfo()).activeKeyId, null);
+    console.log("ProcessorClient: register + hybrid key id, rotation, retirement, idempotent calls: ok");
 
     // ---------------------------------------------------------------- datastream
-    const dsSigning = [secret(), secret()];
     const dc = new DatastreamClient({
-      ethPrivateKey: OPERATOR, signingPrivateKeys: dsSigning,
+      ethPrivateKey: OPERATOR,
       rpcEndpoint: RPC, contractAddress: datastreamRegistry, datastreamContract: stream,
       metadata, gracePeriodSeconds: 3600,
     });
     await dc.init();
     await dc.register();
-    await dc.addAllKeys();
-    await dc.addAllKeys();
-    const active = await dc.getActiveKeys();
-    assert.equal(active.length, 2, "two datastream keys registered");
-    for (const s of dsSigning) {
-      const kp = deriveKeypair(s, "signing");
-      assert.ok(active.some((k) => k.keyId === keyId(kp.pubKey[0], kp.pubKey[1])));
-    }
-    console.log("DatastreamClient: register + 2 signing keys + idempotent re-add: ok");
+    const ds = await dc.getOnChainInfo();
+    assert.equal(ds.isActive, true);
+    assert.equal(ds.contractAddress, stream);
+    console.log("DatastreamClient: register: ok");
 
     // Re-registering the same contract is a no-op; a different one is refused, not ignored.
     await dc.register();
-    const otherStream = await deploy("ProcessorRegistryPoK.t.sol/MockDataStream.json", deployer);
-    const dsCfg = { rpcEndpoint: RPC, contractAddress: datastreamRegistry, metadata, gracePeriodSeconds: 3600, signingPrivateKeys: [] };
+    const otherStream = await deploy("ProcessorRegistry.t.sol/MockDataStream.json", deployer);
+    const dsCfg = { rpcEndpoint: RPC, contractAddress: datastreamRegistry, metadata, gracePeriodSeconds: 3600 };
     const mismatch = new DatastreamClient({ ...dsCfg, ethPrivateKey: OPERATOR, datastreamContract: otherStream });
     await mismatch.init();
     await assert.rejects(mismatch.register(), /already registered with datastream contract/);

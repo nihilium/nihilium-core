@@ -24,18 +24,17 @@ export interface ProcessorConfig {
   ethPrivateKey: string;
 
   /**
-   * Zero or more HE key secrets (exponential ElGamal over Bandersnatch, composite-key
-   * sealing, §6.2). Each is 0x-prefixed hex (at least 16 bytes); the key pair is
-   * deriveKeypair(secret, "he").
+   * The hybrid verifying key of the processor's key service (0x-prefixed hex, 2725 bytes), as the
+   * processor reports it at `/identity`. Optional: a record can be registered before the key
+   * service exists. `setHybridKey()` registers it.
    */
-  hePrivateKeys: string[];
+  hybridVerifyingKey?: string;
 
-  /**
-   * Zero or more signing key secrets (Schnorr over Bandersnatch, sealing commitments,
-   * §6.4). Each is 0x-prefixed hex (at least 16 bytes); the key pair is
-   * deriveKeypair(secret, "signing").
-   */
-  signingPrivateKeys: string[];
+  /** Where the operator says the hybrid key is held. The registry records it; it does not verify it. */
+  processorClass?: ProcessorClass;
+
+  /** Tag of the enclave platform for class "tee" (e.g. "tdx"); at most 31 ASCII characters. */
+  platform?: string;
 
   /** JSON-RPC endpoint (e.g. wss://mainnet.infura.io/ws/v3/… or http://127.0.0.1:8545) */
   rpcEndpoint: string;
@@ -84,19 +83,22 @@ export interface PendingRemoval {
 // Keys
 // ---------------------------------------------------------------------------
 
-export type KeyType = "HE" | "Signing";
+/** "guardian": the operator holds the hybrid key. "tee": the operator states it lives in an enclave. */
+export type ProcessorClass = "guardian" | "tee";
 
 export interface KeyRecord {
-  /** keccak256(keyX ++ keyY) — the on-chain key identifier. */
+  /** keccak256 of the encoded hybrid verifying key: the on-chain key identifier. */
   keyId: string;
-  keyX: bigint;
-  keyY: bigint;
-  keyType: KeyType;
-  /** Ethereum address of the owning processor. */
+  /** Ethereum address of the owning processor. Kept after the key is retired. */
   owner: string;
+  processorClass: ProcessorClass;
+  /** Platform tag for class "tee"; empty for "guardian". */
+  platform: string;
+  /** Block timestamp at which the key was registered. */
+  addedAt: bigint;
   /** true iff deactivatedAt == 0 on-chain. */
   isActive: boolean;
-  /** Block timestamp at which the key was deactivated, or 0n if still active. */
+  /** Block timestamp at which the key was retired, or 0n if still active. */
   deactivatedAt: bigint;
 }
 
@@ -110,6 +112,13 @@ export interface ProcessorOnChainInfo {
   gracePeriodSeconds: bigint;
   pendingGracePeriodSeconds: bigint;
   pendingGracePeriodRequestedAt: bigint;
+  /** Block timestamp of the first slash, or 0n. */
+  slashedAt: bigint;
+  /** The stake cannot be withdrawn before this time (a case against the processor is open). */
+  stakeLockedUntil: bigint;
   metadata: ProcessorMetadata;
+  /** Every hybrid key this processor has registered, oldest first. */
   keys: KeyRecord[];
+  /** The id of the current hybrid key, or null. */
+  activeKeyId: string | null;
 }

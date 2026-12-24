@@ -1,10 +1,19 @@
-export type EvidenceOp = 'seal' | 'unseal';
+/**
+ * `seal`: a package this processor issued. `unseal`: a verified unseal request, stored before the
+ * release. `release`: the receipt signed for a release (never the released keys).
+ */
+export type EvidenceOp = 'seal' | 'unseal' | 'release';
 
 export type EvidenceMeta = {
   chainId?: string;
-  signingPubKey?: [string, string];
-  hePubKey?: [string, string];
-  hashedUnsealRoot?: string;
+  /** The staked Ethereum identity. */
+  processorId?: string;
+  /** keccak256 of the hybrid verifying key of the key service. */
+  hybridKeyId?: string;
+  /** keccak256 of the package body: what the commitment signature covers. */
+  packageHash?: string;
+  /** Identifies one unseal request; set on `unseal` and `release` records. */
+  requestHash?: string;
 };
 
 export type EvidenceRecord = {

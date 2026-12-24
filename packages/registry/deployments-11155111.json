@@ -1,21 +1,98 @@
 {
   "ProcessorRegistry": {
-    "address": "0xB854C5F10fc3a2D706CC108F9818Be9a977dFb52",
-    "deployer": "0x91B24a8c70dc2Cfc5FA26288F127b8bbDC09F224",
-    "tx": "0x8811e11c54480109b7468b9a13598b1f74da9e3e376d4cb11ff6b62940da4a0c",
-    "block": 12284698,
-    "note": "Deployed with ethers and an explicit gas limit (18.75M used): forge script's local gas estimate is far too low on Sepolia's code-deposit pricing.",
+    "address": "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+    "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+    "tx": "0x90866622f1e40ffcd0fe3440b4c654fa066b28c8b9059954cb8e75cd94d27b06",
+    "block": 12403296,
+    "gasUsed": "17028045",
+    "codehash": "0xc03d9038019f99166010b5260c2c0961eeddbe3b767c5888e8c976695ce2b16b",
+    "constructorArgs": [
+      "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+      "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "0xAAEbb19b04915edA251c9F071d89386dF08F5208"
+    ],
+    "slashingAuthority": "0xb9b568341B9e035BB12CD385F203e1a8f4dA6141",
+    "setSlashingAuthorityTx": "0xf4b48fe3a57359adc53b7287b73931be8a972e0f399f9bf833f8f60276f0d32d",
+    "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+    "committeeTransferTx": "0xa3336829581551138cc372a9dc5cb50340cba41d18fe8b75eb91198b2fcb4f67",
+    "rewardRecipient": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+    "note": "Deployed with script/deploy.ts (ethers, gas limit = node estimate + 20%) from an uncommitted tree of branch nihilium-pq. The deployer holds no role. Verified on Etherscan."
+  },
+  "SlashingAuthority": {
+    "address": "0xb9b568341B9e035BB12CD385F203e1a8f4dA6141",
+    "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+    "tx": "0xe08dd5fc6403fc6963a57932f6e6f3aa1275b3f404909c45db1e6518a0cce6d1",
+    "block": 12403298,
+    "gasUsed": "27536196",
+    "codehash": "0x5877ab1d44d9c10137002a9d685f0eb3c013d3fde4de885bedf9ff88130d367f",
+    "constructorArgs": [
+      "0x0858B09B9Ca5824185a35b9Ce3a18f49fA077e7e",
+      "0x8b41fB54555038262B097F38657B9f5688D223bE",
+      "0xf9481Ea865977c3de8107dAA448Db80C9E5dBc45",
+      "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+      "0xE0F55DBEFA30b197Db0Fa1625481d078395601D3",
+      "0xa50609ecD6b6348681EBf67f9e6CFaD32FA350ba",
+      "86400",
+      "10000000000000000",
+      "10000000000000000"
+    ],
+    "note": "Deployed with script/deploy.ts (ethers, gas limit = node estimate + 20%) from an uncommitted tree of branch nihilium-pq. The deployer holds no role. Verified on Etherscan.",
+    "parameters": {
+      "chainedProofV2": "0x0858B09B9Ca5824185a35b9Ce3a18f49fA077e7e",
+      "openingVerifier": "0x8b41fB54555038262B097F38657B9f5688D223bE",
+      "conditionVerifierRegistry": "0xf9481Ea865977c3de8107dAA448Db80C9E5dBc45",
+      "processorRegistry": "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+      "p521KeyCheck": "0xE0F55DBEFA30b197Db0Fa1625481d078395601D3",
+      "mlkem1024KeyCheck": "0xa50609ecD6b6348681EBf67f9e6CFaD32FA350ba",
+      "responseWindowSeconds": 86400,
+      "earlyReleaseBondWei": "10000000000000000",
+      "forcedExecutionBondWei": "10000000000000000"
+    }
+  },
+  "P521KeyCheck": {
+    "address": "0xE0F55DBEFA30b197Db0Fa1625481d078395601D3",
+    "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+    "tx": "0x453a2f54f82f94d94309773f1a58d66a7666aa1181ec371ba52317a512c5e057",
+    "block": 12403294,
+    "gasUsed": "13765920",
+    "codehash": "0x4d2f5f9fe5538f7e8c8cc4015293c14fe29849f1ccd388fefebab8dfeb821eb1",
+    "note": "Deployed with script/deploy.ts (ethers, gas limit = node estimate + 20%) from an uncommitted tree of branch nihilium-pq. The deployer holds no role. Verified on Etherscan."
+  },
+  "MLKEM1024KeyCheck": {
+    "address": "0xa50609ecD6b6348681EBf67f9e6CFaD32FA350ba",
+    "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+    "tx": "0xe1ea64ac6f4e8e1abcb55e1bc901e7d5895c5e7f501e34eed55ced6317b0ef90",
+    "block": 12403295,
+    "gasUsed": "6508947",
+    "codehash": "0x11ec7947390f07e1b2d1e5bb148946fe223da7fc9419b48c4644cfaa4db57f60",
+    "note": "Deployed with script/deploy.ts (ethers, gas limit = node estimate + 20%) from an uncommitted tree of branch nihilium-pq. The deployer holds no role. Verified on Etherscan."
+  },
+  "DatastreamRegistry": {
+    "address": "0xD609037d972551292dE88C3F7FE9c615C35a268e",
+    "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+    "tx": "0xa19cb0f1e8d5060bed37ebbb1c5efcff569df68445c34cd07f4440bc1ccedb9f",
+    "block": 12403301,
+    "gasUsed": "16179247",
+    "codehash": "0x083d8fea0508d3b862476c53519dd4326535c85a7a08287f3c068958f590b9ed",
+    "constructorArgs": [
+      "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094"
+    ],
     "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
     "rewardRecipient": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
     "slashingAuthority": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
-    "rolesTransferred": {
-      "reason": "The deployer key was exposed in git history (apps/registry-manager/.env.processor1, commit 803580e); all roles moved off it.",
-      "txs": [
-        "0x27f356db1cf82edc10e5fbeab04e7e5ad9dac5e1ccedf0bdb9411dd5d9f38a11",
-        "0x80fef0d61c0408a327bdea35fdca9057c1910a336e0532f2045fcc724ba74d8b",
-        "0xd3459004b3050ad2039f132412d43f0bfdc39aeb6982d02410722b1c0aaaad3f"
-      ]
-    }
+    "note": "Deployed with script/deploy.ts (ethers, gas limit = node estimate + 20%) from an uncommitted tree of branch nihilium-pq. The deployer holds no role. Verified on Etherscan.",
+    "registered": [
+      {
+        "contract": "0x8907D2a9Cf2F199c7684951bB5B0eca3e6C413cf",
+        "operator": "0xD08dee75DC7EBB76A69C15A3F77af42975655534",
+        "gracePeriodSeconds": 43200,
+        "tx": "0xe363d4047980588fd6930d02911221e2ecde0eae9c6acd9e98dfdadc798977ad",
+        "block": 12403313,
+        "note": "Same values as its registration in the retired registry."
+      }
+    ]
   },
   "ConditionVerifierRegistry": {
     "address": "0xf9481Ea865977c3de8107dAA448Db80C9E5dBc45",
@@ -26,15 +103,36 @@
     "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
     "committeeTransferTx": "0x6a0b7f72ff903642ebb11afbace70f629c13e0f4644fdddf88e011ed5ab2f40d"
   },
-  "DatastreamRegistry": {
-    "address": "0x682604a1122d27A088b1c1E8812AB77bD73f6f9E",
-    "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
-    "tx": "0x3c154b379eb5c46fda79d4f52ed43105ce8ed8f089824fd6840df4c5bcf5f2d4",
-    "block": 12343811,
-    "codehash": "0x8fec8a1a5ed75a8b292c144d17999202211b766963ce20a30672adc96239d00f",
-    "note": "Deployed with forge create and an explicit gas limit (node estimate +20%; 21.86M used). The deployer holds no role. Verified on Etherscan.",
-    "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
-    "rewardRecipient": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
-    "slashingAuthority": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094"
+  "retired": {
+    "note": "Registries of the protocol before v0.6 (Bandersnatch keys). Still on chain, no longer used by this branch.",
+    "ProcessorRegistry": {
+      "address": "0xB854C5F10fc3a2D706CC108F9818Be9a977dFb52",
+      "deployer": "0x91B24a8c70dc2Cfc5FA26288F127b8bbDC09F224",
+      "tx": "0x8811e11c54480109b7468b9a13598b1f74da9e3e376d4cb11ff6b62940da4a0c",
+      "block": 12284698,
+      "note": "Deployed with ethers and an explicit gas limit (18.75M used): forge script's local gas estimate is far too low on Sepolia's code-deposit pricing.",
+      "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "rewardRecipient": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "slashingAuthority": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "rolesTransferred": {
+        "reason": "The deployer key was exposed in git history (apps/registry-manager/.env.processor1, commit 803580e); all roles moved off it.",
+        "txs": [
+          "0x27f356db1cf82edc10e5fbeab04e7e5ad9dac5e1ccedf0bdb9411dd5d9f38a11",
+          "0x80fef0d61c0408a327bdea35fdca9057c1910a336e0532f2045fcc724ba74d8b",
+          "0xd3459004b3050ad2039f132412d43f0bfdc39aeb6982d02410722b1c0aaaad3f"
+        ]
+      }
+    },
+    "DatastreamRegistry": {
+      "address": "0x682604a1122d27A088b1c1E8812AB77bD73f6f9E",
+      "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+      "tx": "0x3c154b379eb5c46fda79d4f52ed43105ce8ed8f089824fd6840df4c5bcf5f2d4",
+      "block": 12343811,
+      "codehash": "0x8fec8a1a5ed75a8b292c144d17999202211b766963ce20a30672adc96239d00f",
+      "note": "Deployed with forge create and an explicit gas limit (node estimate +20%; 21.86M used). The deployer holds no role. Verified on Etherscan.",
+      "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "rewardRecipient": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "slashingAuthority": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094"
+    }
   }
 }

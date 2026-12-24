@@ -6,7 +6,7 @@ const src = (p) => fileURLToPath(new URL(p, import.meta.url));
 // The Node build of the client SDK.
 //
 // The browser build (vite.config.mjs) inlines everything for a standalone tarball. This one does
-// NOT: it inlines only @nihilium/* (which are unpublished, so there is no choice) and leaves every
+// NOT: it inlines only @nihilium-pq/* (which are unpublished, so there is no choice) and leaves every
 // published dependency external, to be resolved from node_modules at runtime.
 //
 // That is the whole point. A dependency with environment-specific behaviour (worker spawning, file
@@ -41,7 +41,7 @@ export default defineConfig({
     conditions: ['node', 'import', 'module', 'default'],
     alias: [
       // Order matters: the /types subpath must precede the bare package.
-      { find: '@nihilium/core/types', replacement: src('../core/src/types/public.ts') },
+      { find: '@nihilium-pq/core/types', replacement: src('../core/src/types/public.ts') },
       {
         // Source, not dist -- and specifically the *browser* source entry. Both prebuilt entries
         // are traps for a Node build:
@@ -54,17 +54,23 @@ export default defineConfig({
         // despite the name it is really "the client surface without the server pieces", which is
         // correct for a client SDK in any environment. It also keeps this build's runtime surface
         // identical to the browser build's, which is what lets both share one set of declarations.
-        find: '@nihilium/core',
+        find: '@nihilium-pq/core',
         replacement: src('../core/src/index.browser.ts'),
       },
-      { find: '@nihilium/zkp-circuits', replacement: src('../zkp-circuits/src/index.ts') },
+      { find: '@nihilium-pq/zkp-circuits', replacement: src('../zkp-circuits/src/index.ts') },
       {
         // The inline entry (wasm embedded as base64, initialised synchronously), as in the browser
         // build. crypto-rs's `node` condition points at wasm-pack's nodejs glue, which reads
         // `${__dirname}/nihilium_crypto_bg.wasm` at load time: once bundled into this ESM output,
         // `__dirname` does not exist and the SDK cannot even be imported.
-        find: /^@nihilium\/crypto-rs$/,
+        find: /^@nihilium-pq\/crypto-rs$/,
         replacement: src('../crypto-rs/pkg-web/inline.js'),
+      },
+      {
+        // Same reason, same remedy: the seal cryptography's `node` entry reads its wasm file from
+        // `__dirname`.
+        find: /^@nihilium-pq\/seal-crypto$/,
+        replacement: src('../seal-crypto/pkg-web/inline.js'),
       },
     ],
   },
@@ -86,15 +92,15 @@ export default defineConfig({
     // build had already inlined.
     emptyOutDir: true,
     rollupOptions: {
-      // Inline our own source and @nihilium/*; externalize every other bare specifier. Expressed as
+      // Inline our own source and @nihilium-pq/*; externalize every other bare specifier. Expressed as
       // a predicate rather than a hand-written list so a newly-added dependency is externalized by
       // default -- the safe direction. `npm run deps:node` reports what the build actually reached
       // for, which is what package.json's dependencies must cover.
       external: (id) => {
         if (id.startsWith('.') || id.startsWith('/') || id.startsWith('\0')) return false;
         // A declared runtime dependency, like in the browser build (see vite.config.mjs).
-        if (/^@nihilium\/groth16-ark(\/|$)/.test(id)) return true;
-        if (id.startsWith('@nihilium/')) return false;
+        if (/^@nihilium-pq\/groth16-ark(\/|$)/.test(id)) return true;
+        if (id.startsWith('@nihilium-pq/')) return false;
         if (INLINE.some((pkg) => id === pkg || id.startsWith(`${pkg}/`))) return false;
         return true;
       },
@@ -110,7 +116,7 @@ export default defineConfig({
         // accommodation, and it belongs in the build rather than in every consumer.
         //
         // The upstream fix is to make circom-wrapper use static `node:` imports; that is a change
-        // to @nihilium/zkp-circuits and is proposed separately rather than made here.
+        // to @nihilium-pq/zkp-circuits and is proposed separately rather than made here.
         banner:
           "import { createRequire as __nihiliumCreateRequire } from 'node:module';\n" +
           "const require = __nihiliumCreateRequire(import.meta.url);\n",

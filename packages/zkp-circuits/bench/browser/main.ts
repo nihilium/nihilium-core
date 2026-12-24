@@ -21,12 +21,12 @@ async function setup(wasmBytes: Uint8Array) {
     let ArkProver: any;
     // glue only; the prover wasm is passed in explicitly, as the SDK does with IPFS
     if (variant === "ark-mt") {
-        const mt: any = await import("@nihilium/groth16-ark/mt");
+        const mt: any = await import("@nihilium-pq/groth16-ark/mt");
         await mt.default({ module_or_path: __BENCH__.arkProverWasm.multi });
         await mt.initThreadPool(navigator.hardwareConcurrency);
         ArkProver = mt.ArkProver;
     } else if (variant === "ark-st") {
-        const st: any = await import("@nihilium/groth16-ark");
+        const st: any = await import("@nihilium-pq/groth16-ark");
         await st.default({ module_or_path: __BENCH__.arkProverWasm.single });
         ArkProver = st.ArkProver;
     } else {

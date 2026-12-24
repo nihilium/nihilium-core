@@ -1,9 +1,4 @@
 {
-  "opening_proof": {
-    "main": "circuits/main/opening_proof.circom",
-    "contract": "opening_proof",
-    "verifier_out": "../core/contracts/proofs/opening_proof.sol"
-  },
   "hash_tie": {
     "main": "circuits/main/hash_tie.circom",
     "contract": "hash_tie",

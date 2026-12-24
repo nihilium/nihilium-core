@@ -1,22 +1,20 @@
-import type { Processor, types } from '@nihilium/core';
+import { keccak256 } from 'ethers';
+import type { Processor } from '@nihilium-pq/core';
 import type { EvidenceMeta } from './types';
 
-type SingleSealRequest = types.SingleSealRequest;
-type SingleUnsealRequest = types.SingleUnsealRequest;
-
+/** What identifies a record: this processor, the chain, the package, and for an unseal the request. */
 export async function buildEvidenceMeta(
   processor: Processor,
-  request: SingleSealRequest | SingleUnsealRequest
+  packageBody: string,
+  requestHash?: string,
 ): Promise<EvidenceMeta> {
-  const keys = await processor.get_public_keys();
-  const chainId = await processor.get_chain_id();
+  const [id, chainId] = await Promise.all([processor.identity(), processor.get_chain_id()]);
   const meta: EvidenceMeta = {
     chainId: String(chainId),
-    signingPubKey: keys.signing_public_key as [string, string],
-    hePubKey: keys.he_public_key as [string, string],
+    processorId: id.processor_id,
+    hybridKeyId: id.hybrid_key_id,
+    packageHash: keccak256(packageBody),
   };
-  if ('hashed_unseal_condition_root' in request && request.hashed_unseal_condition_root) {
-    meta.hashedUnsealRoot = request.hashed_unseal_condition_root;
-  }
+  if (requestHash) meta.requestHash = requestHash;
   return meta;
 }

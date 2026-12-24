@@ -1,16 +1,17 @@
 import {
+    AccessStructure,
     ClientProcessorSealingPhase,
     NihiliumSeal,
     ProcessorEndpoint,
     VaultPublicKey,
 } from "../../types/protocol/common";
-import { generateVaultKeypair, vaultPublicKeyFor } from "../vault/vault_crypto";
+import { generateVaultSeed, vaultPublicKeyFor } from "../vault/vault_crypto";
 import { IDualDataStream } from "../data_stream/types";
+import { DEFAULT_MAX_SUBSETS, normalizeSubsets, sealEncrypt, thresholdSubsets } from "../seal/access";
 import { UnsealConditionTemplate } from "../unseal_conditions/collections/UnsealConditionTemplate";
 import { ClientSingleShareSealingProcess } from "./client_single_share_sealing";
 import { PaymentProvider, NihiliumPaymentProviderUnauthenticated, hashRequestBody } from "./payments";
 import {
-    NihiliumEncryptionMode,
     NihiliumSealingStatus,
     ProcessorSealPhase,
     SealProgressEvent,
@@ -19,14 +20,24 @@ import {
     SerializedSealingState,
     defaultSealingStateStore,
 } from "./types";
-// Combinatorial-threshold primitive is re-exported from the package entry (currently backed by the
-// "hard" m-search module); swapping the backing implementation is a one-line change in the package
-// index, not here.
-import { cryptoTools, FDTEncrypt } from "@nihilium/zkp-circuits";
 
 export { NihiliumSealingStatus } from "./types";
 
-const SEALING_STATE_VERSION = 1;
+const SEALING_STATE_VERSION = 2;
+
+export type NihiliumSealingClientOptions = {
+    /** The chain the unseal conditions are evaluated on. Packages for another chain are refused. */
+    chainId: bigint | number;
+    /** How each processor is paid for its seal call. Default: no payment (unauthenticated processors). */
+    paymentProvider?: PaymentProvider;
+    /** Refuse an access structure with more qualifying subsets than this. */
+    maxSubsets?: number;
+    /**
+     * Conditions that differ per processor: entry i replaces the shared template for processor i.
+     * A processor never learns what any package is bound to, its own included, until it is unsealed.
+     */
+    perProcessorTemplates?: (UnsealConditionTemplate | undefined)[];
+};
 
 /**
  * Template inputs are field elements (usually bigints), but the persisted seal state and its storage-key
@@ -50,29 +61,14 @@ function to_bigint_template_inputs(inputs: { [key: string]: any }): { [key: stri
 }
 
 /**
- * C(n, k) — how many k-subsets the threshold expansion covers, for progress reporting. Computed rather
- * than counted: FDTEncrypt's indexCombinations is internal to the primitive, and materializing every
- * subset just to take its length would duplicate the expansion's own work.
- */
-function binomial(n: number, k: number): number {
-    if (k < 0 || k > n) return 0;
-    let result = 1;
-    for (let i = 0; i < Math.min(k, n - k); i++) {
-        result = (result * (n - i)) / (i + 1);
-    }
-    return Math.round(result);
-}
-
-/**
  * Primary entry point for Nihilium sealing.
  *
- * Drives one single-share seal per processor, collects each processor's composite
- * `constructed_public_key`, and feeds those N public keys into the combinatorial-threshold
- * encryption (FDTEncrypt) to produce the single `fdt_seal`. The assembled result is a NihiliumSeal.
+ * Asks every processor for a package of one-time public keys (one paid call each), checks each
+ * package, and encrypts a fresh vault seed to those keys so that exactly the qualifying subsets of
+ * the access structure can recover it. The assembled result is a NihiliumSeal.
  *
- * Production-grade for sealing: every state transition is persisted, so a crash (very likely during
- * the heavy per-processor ZK proofs) can be resumed. The paid processor call and the local ZK proof
- * are split and checkpointed so a proof crash re-runs locally and never re-charges the processor.
+ * Every state transition is persisted, so a crash can be resumed. The paid processor call and the
+ * local check of its answer are separate checkpoints: a resume never re-charges a processor.
  */
 export class NihiliumSealingClient {
 
@@ -81,41 +77,60 @@ export class NihiliumSealingClient {
     protected processors: ProcessorEndpoint[];
     protected dataStreams: IDualDataStream[];
     protected unsealConditionTemplate: UnsealConditionTemplate;
-    protected threshold: number;
-    protected search_width: number;
+    protected perProcessorTemplates: (UnsealConditionTemplate | undefined)[];
+    protected subsets: number[][];
+    protected chainId: bigint;
     protected status: NihiliumSealingStatus;
-    protected encryption_mode: NihiliumEncryptionMode;
     protected paymentProvider: PaymentProvider;
     protected state?: SerializedSealingState;
     protected store: SealingStateStore = defaultSealingStateStore();
     protected storage_key?: string;
     private progressListeners: ((event: SealProgressEvent) => void)[] = [];
 
+    /**
+     * @param access who can open the seal. A number k means any k of the processors. Otherwise the
+     *        explicit list of qualifying subsets of processor indices (see `AccessStructure`).
+     */
     constructor(
         processors: ProcessorEndpoint[],
         dataStreams: IDualDataStream[],
         unsealConditionTemplate: UnsealConditionTemplate,
-        threshold: number,
-        paymentProvider: PaymentProvider = new NihiliumPaymentProviderUnauthenticated(),
-        encryption_mode: NihiliumEncryptionMode = NihiliumEncryptionMode.OneTimeSingleAesEncryption,
-        search_width: number = 1) {
-            if (threshold > processors.length) {
+        access: number | AccessStructure,
+        options: NihiliumSealingClientOptions) {
+        if (processors.length === 0) {
+            throw new Error("At least one processor is required");
+        }
+        if (options?.chainId === undefined) {
+            throw new Error("The chain id of the unseal conditions is required");
+        }
+        const maxSubsets = options.maxSubsets ?? DEFAULT_MAX_SUBSETS;
+        if (typeof access === "number") {
+            if (access > processors.length) {
                 throw new Error("Threshold is greater than the number of processors");
             }
-            if (threshold < 1) {
+            if (access < 1) {
                 throw new Error("Threshold is less than 1");
             }
-            if (search_width < 1) {
-                throw new Error("Search width m must be at least 1");
-            }
+            this.subsets = thresholdSubsets(processors.length, access, maxSubsets);
+        } else {
+            this.subsets = normalizeSubsets(access.subsets, processors.length, maxSubsets);
+        }
+        const perProcessor = options.perProcessorTemplates ?? [];
+        if (perProcessor.length > processors.length) {
+            throw new Error("More per-processor templates than processors");
+        }
         this.processors = processors;
         this.dataStreams = dataStreams;
         this.unsealConditionTemplate = unsealConditionTemplate;
-        this.threshold = threshold;
-        this.search_width = search_width;
-        this.encryption_mode = encryption_mode;
-        this.paymentProvider = paymentProvider;
+        this.perProcessorTemplates = perProcessor;
+        this.chainId = BigInt(options.chainId);
+        this.paymentProvider = options.paymentProvider ?? new NihiliumPaymentProviderUnauthenticated();
         this.status = NihiliumSealingStatus.Ready_to_seal;
+    }
+
+    /** The access structure this client seals under, in canonical form. */
+    get_access_structure(): AccessStructure {
+        return { subsets: this.subsets.map((s) => [...s]) };
     }
 
     /** Override the persistence backend (e.g. a file/DB store for Node/tests). */
@@ -123,10 +138,7 @@ export class NihiliumSealingClient {
         this.store = store;
     }
 
-    /**
-     * Subscribe to sealing progress. The counterpart of the unsealing client's module events: sealing
-     * runs n opening proofs, and without this a caller has nothing to show for the minutes they take.
-     */
+    /** Subscribe to sealing progress. The counterpart of the unsealing client's module events. */
     on(listener: (event: SealProgressEvent) => void): void {
         this.progressListeners.push(listener);
     }
@@ -142,10 +154,10 @@ export class NihiliumSealingClient {
         const records = this.state?.per_processor ?? [];
         let completed = 0;
         for (const rec of records) {
-            if (rec.phase === ProcessorSealPhase.Sealed) completed += 2;         // paid POST + proof
+            if (rec.phase === ProcessorSealPhase.Sealed) completed += 2;         // paid POST + check
             else if (rec.phase === ProcessorSealPhase.Responded) completed += 1; // paid POST only
         }
-        if (this.state?.fdt_seal) completed += 1;
+        if (this.state?.ciphertext) completed += 1;
         if (this.state?.seal) completed += 1;
 
         const event: SealProgressEvent = {
@@ -190,33 +202,32 @@ export class NihiliumSealingClient {
     }
 
     /**
-     * Seal a freshly generated vault keypair under the k-of-n combinatorial threshold across the
-     * processors. The private key is what the threshold protects; the caller never sees it and it is
-     * dropped once the seal exists. Only its public half survives, on the seal, so data can be
-     * encrypted into the vault afterwards without unsealing (see encryptForVault).
+     * Seal a freshly generated vault seed under the access structure across the processors. The seed
+     * is what the seal protects; the caller never sees it and it is dropped once the seal exists.
+     * Only its public deposit key survives, on the seal, so data can be encrypted into the vault
+     * afterwards without unsealing (see encryptForVault).
      *
      * Idempotent and resumable: if state for the same inputs is already persisted (or loaded via
-     * load_sealing_state), it is picked up and driven to completion — already-paid processors are not
-     * re-charged and already-proved processors are not re-proved, and the resume seals the SAME vault
-     * key rather than generating a new one. Returns the finished NihiliumSeal.
+     * load_sealing_state), it is picked up and driven to completion. Already-paid processors are not
+     * re-charged, and the resume seals the SAME vault seed rather than generating a new one. Returns
+     * the finished NihiliumSeal.
      */
     async start_sealing(
         metadata_root: bigint,
         template_inputs: { [key: string]: any } = {},
         data_stream_mapping: { [key: string]: string } = {},
-        
+
     ): Promise<NihiliumSeal> {
         // If the caller gives no explicit mapping, map every datastream input the template declares to
         // the client's first datastream (the common single-datastream case, e.g. reveal-only). This
-        // lets callers seal with just (secret, metadata_root); pass an explicit mapping for multi-stream
+        // lets callers seal with just (metadata_root); pass an explicit mapping for multi-stream
         // templates.
         if (Object.keys(data_stream_mapping).length === 0) {
             data_stream_mapping = this.derive_data_stream_mapping();
         }
-        // Template inputs are field elements, typically bigints. The persisted state and its storage-key
-        // hash must be JSON-serializable, so keep them as decimal strings here; they are converted back to
-        // bigints when the template is compiled (see seal_one_processor). Without this, a bigint input
-        // (e.g. email_address_hash) throws "Do not know how to serialize a BigInt".
+        // Template inputs are typically bigints. The persisted state and its storage-key hash must be
+        // JSON-serializable, so keep them as decimal strings here; they are converted back to bigints
+        // when the template is compiled (see seal_one_processor).
         const normalized_inputs = normalize_template_inputs(template_inputs);
         this.storage_key = this.compute_storage_key(metadata_root, normalized_inputs, data_stream_mapping);
 
@@ -228,21 +239,23 @@ export class NihiliumSealingClient {
                 this.status = persisted.status;
             }
         }
+        if (this.state && this.state.version !== SEALING_STATE_VERSION) {
+            throw new Error(`Persisted sealing state has version ${this.state.version}; this client reads version ${SEALING_STATE_VERSION}`);
+        }
         if (!this.state) {
-            // The vault keypair is generated exactly once per seal and persisted immediately: an unseal
-            // recovers this scalar, so a resume that generated a new one would produce a seal whose
-            // published public key no longer matches what the threshold protects.
-            const vault = generateVaultKeypair();
+            // The vault seed is generated exactly once per seal and persisted immediately: an unseal
+            // recovers this seed, so a resume that generated a new one would produce a seal whose
+            // published public key no longer matches what it protects.
+            const vault = generateVaultSeed();
             this.state = {
                 version: SEALING_STATE_VERSION,
                 status: NihiliumSealingStatus.Ready_to_seal,
-                secret: vault.privateKey.toString(),
+                secret: vault.seed,
                 vault_public_key: vault.publicKey,
                 metadata_root: metadata_root.toString(),
                 template_inputs: normalized_inputs,
                 data_stream_mapping,
-                shared_threshold: this.threshold,
-                shared_search_width: this.search_width,
+                subsets: this.subsets,
                 per_processor: this.processors.map((_, i) => ({ processor_index: i, phase: ProcessorSealPhase.Pending })),
             };
             await this.persist();
@@ -256,28 +269,27 @@ export class NihiliumSealingClient {
 
         if (!this.state.secret) {
             throw new Error(
-                "Persisted sealing state has no vault key but is not Sealed; it cannot be completed " +
-                "(the key an unseal would recover is gone). Start a new seal.",
+                "Persisted sealing state has no vault seed but is not Sealed; it cannot be completed " +
+                "(the seed an unseal would recover is gone). Start a new seal.",
             );
         }
-        const active_secret = BigInt(this.state.secret);
-        // Older state may predate the stored public key; derive it rather than regenerating the pair.
-        if (!this.state.vault_public_key) {
-            this.state.vault_public_key = vaultPublicKeyFor(active_secret);
+        const vault_seed = this.state.secret;
+        if (this.state.vault_public_key !== vaultPublicKeyFor(vault_seed)) {
+            throw new Error("Persisted sealing state is inconsistent: its vault public key does not belong to its vault seed");
         }
 
         try {
-            // ---- Phase 1: per-processor commitments (paid POST + local ZK proof) ----
+            // ---- Phase 1: one package per processor (paid POST + local check) ----
             this.set_status(NihiliumSealingStatus.Requesting_commitments);
             for (let i = 0; i < this.processors.length; i++) {
-                await this.seal_one_processor(i, active_secret);
+                await this.seal_one_processor(i);
             }
 
-            // ---- Phase 2: combinatorial threshold encryption over the composite public keys ----
-            await this.produce_threshold_encryption(active_secret);
+            // ---- Phase 2: encrypt the vault seed to the one-time keys, per qualifying subset ----
+            await this.encrypt_vault_seed(vault_seed);
 
             // Scenario hook: last chance to use the vault key before the seal is assembled (the ZKEmail
-            // client encrypts the caller's value to it here). Runs after the shares exist, so anything
+            // client encrypts the caller's value to it here). Runs after the packages exist, so anything
             // it persists is picked up by the hint builders below.
             await this.prepareSeal();
 
@@ -306,7 +318,7 @@ export class NihiliumSealingClient {
             if (this.state.status === NihiliumSealingStatus.Sealed && this.state.seal) {
                 return this.state.seal;
             }
-            throw new Error("Persisted state has no vault key to resume with");
+            throw new Error("Persisted state has no vault seed to resume with");
         }
         return this.start_sealing(
             BigInt(this.state.metadata_root),
@@ -316,7 +328,7 @@ export class NihiliumSealingClient {
     }
 
     /**
-     * The vault's public key — available as soon as sealing starts, and the only half that outlives it.
+     * The vault's public key: available as soon as sealing starts, and the only part that outlives it.
      * Anyone holding it can encrypt data into the vault (encryptForVault) with no unseal and no network.
      */
     get_vault_public_key(): VaultPublicKey {
@@ -370,35 +382,32 @@ export class NihiliumSealingClient {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * Seal one processor's share. Resumable at each sub-phase so a crash never re-charges the
-     * processor: the paid POST and the local ZK proof are separate persisted checkpoints.
+     * Obtain and check one processor's package. Resumable at each sub-phase so a crash never
+     * re-charges the processor: the paid POST and the local check are separate persisted checkpoints.
      */
-    private async seal_one_processor(i: number, secret: bigint): Promise<void> {
+    private async seal_one_processor(i: number): Promise<void> {
         const rec = this.state!.per_processor[i];
         if (rec.phase === ProcessorSealPhase.Sealed) {
-            // Still report it: a resume that skips finished shares must paint them, not start at zero.
+            // Still report it: a resume that skips finished packages must paint them, not start at zero.
             this.emitProgress(SealProgressStage.ShareSealed, { processor_index: i });
-            return; // already done — no re-pay, no re-proof
+            return; // already done, no re-pay
         }
 
         const proc = ClientSingleShareSealingProcess.create({
             processor: this.processors[i],
             dataStreams: this.dataStreams,
             // Each processor gets its own fresh, uncompiled template clone: initialize() compiles it,
-            // and compile() throws if a template is already compiled. Deliberately duplicated work per
-            // processor for clarity; every clone compiles to the identical unseal_condition_root because
-            // the metadata root and inputs are shared.
-            template: this.clone_uncompiled_template(),
+            // and compile() throws if a template is already compiled.
+            template: this.clone_uncompiled_template(this.perProcessorTemplates[i] ?? this.unsealConditionTemplate),
+            chainId: this.chainId,
             provingHints: this.buildProvingHints(),
             payment: this.paymentProvider,
         });
-        // initialize() deterministically recomputes unseal_condition_root and re-imports zkeddsa, and
-        // sets the secret used for the (unchanged) per-processor encrypted_secret. It also generates a
-        // fresh random reveal-value preimage, which we override below when resuming.
+        // initialize() recomputes the condition root and draws a fresh random reveal-value preimage,
+        // which is overridden below when resuming.
         await proc.initialize(
-            secret,
             BigInt(this.state!.metadata_root),
-            // Stored as strings for JSON-safety; the template compile needs bigint field elements.
+            // Stored as strings for JSON-safety; the template compile needs bigints.
             to_bigint_template_inputs(this.state!.template_inputs),
             this.state!.data_stream_mapping,
         );
@@ -408,32 +417,31 @@ export class NihiliumSealingClient {
             this.set_status(NihiliumSealingStatus.Requesting_commitments);
             this.emitProgress(SealProgressStage.RequestingCommitment, { processor_index: i });
             if (rec.phase === ProcessorSealPhase.Posting && rec.reveal_value_preimage) {
-                // Crash around the paid POST: response was never persisted. Re-POST the identical
+                // Crash around the paid POST: the response was never persisted. Re-POST the identical
                 // request (same preimage) so an idempotent processor won't double-charge. This is the
                 // one narrow, unavoidable re-pay window if the processor is not idempotent.
                 proc.load_state({
-                    reveal_value_preimage: BigInt(rec.reveal_value_preimage),
+                    reveal_value_preimage: rec.reveal_value_preimage,
                     phase: ClientProcessorSealingPhase.GENERATING_SECRETS,
                 });
             } else {
                 // Fresh: bind and persist the preimage BEFORE paying so the response stays processable.
-                rec.reveal_value_preimage = proc.get_reveal_value_preimage().toString();
+                rec.reveal_value_preimage = proc.get_reveal_value_preimage();
                 rec.phase = ProcessorSealPhase.Posting;
                 await this.persist();
             }
-            const raw = await proc.post_commitment_request(); // PAID POST — no ZK proof yet
+            const raw = await proc.post_commitment_request(); // PAID POST
             rec.raw_response = raw;
             rec.phase = ProcessorSealPhase.Responded;
-            await this.persist(); // persisted BEFORE the crash-prone ZK proof
+            await this.persist();
         } else {
-            // Resuming with the paid response already in hand: restore the preimage and position the
-            // process to prove against it.
-            proc.load_state({ reveal_value_preimage: BigInt(rec.reveal_value_preimage!) });
+            // Resuming with the paid response already in hand: restore the preimage it answers.
+            proc.load_state({ reveal_value_preimage: rec.reveal_value_preimage! });
         }
 
-        // --- Step 2: local ZK proof — free to retry, never re-charges the processor ---
-        this.set_status(NihiliumSealingStatus.Producing_proofs);
-        this.emitProgress(SealProgressStage.ProvingShare, { processor_index: i });
+        // --- Step 2: check the package locally; free to retry, never re-charges the processor ---
+        this.set_status(NihiliumSealingStatus.Checking_packages);
+        this.emitProgress(SealProgressStage.CheckingPackage, { processor_index: i });
         const storage_package = await proc.process_seal_response(rec.raw_response!);
         rec.storage_package = storage_package;
         rec.phase = ProcessorSealPhase.Sealed;
@@ -445,26 +453,19 @@ export class NihiliumSealingClient {
     }
 
     /**
-     * Encrypt the secret under the k-of-n combinatorial threshold of the collected composite public
-     * keys. Idempotent: skips if fdt_seal already exists in state.
+     * Encrypt the vault seed to the packages' one-time keys, one wrap per qualifying subset.
+     * Idempotent: skips if the ciphertext already exists in state.
      */
-    private async produce_threshold_encryption(secret: bigint): Promise<void> {
-        this.set_status(NihiliumSealingStatus.Producing_threshold_encryptions);
-        if (this.state!.fdt_seal) {
+    private async encrypt_vault_seed(vault_seed: string): Promise<void> {
+        this.set_status(NihiliumSealingStatus.Encrypting);
+        if (this.state!.ciphertext) {
             return;
         }
-        const pubKeys = this.state!.per_processor.map((r): cryptoTools.Point => {
-            const cpk = r.storage_package!.private_package.constructed_public_key;
-            return [BigInt(cpk[0]), BigInt(cpk[1])];
-        });
-        this.emitProgress(SealProgressStage.ThresholdExpansion, {
-            combinations: binomial(pubKeys.length, this.threshold),
-        });
-        // FDTEncrypt is a synchronous loop over every k-subset, so without yielding first a browser
-        // never repaints and the event above is invisible. Milliseconds at the default search width;
-        // this is insurance for a larger m, where the expansion is the one blocking step in a seal.
+        const bodies = this.state!.per_processor.map((r) => r.storage_package!.private_package.package.body);
+        this.emitProgress(SealProgressStage.Encrypting, { subsets: this.state!.subsets.length });
+        // The encryption is one synchronous call; yield first so a browser can paint the event above.
         await new Promise((resolve) => setTimeout(resolve, 0));
-        this.state!.fdt_seal = FDTEncrypt(secret, pubKeys, this.threshold, this.search_width);
+        this.state!.ciphertext = sealEncrypt(bodies, this.state!.subsets, vault_seed);
         await this.persist();
     }
 
@@ -476,12 +477,15 @@ export class NihiliumSealingClient {
             return r.storage_package;
         });
         const first = packages[0].private_package;
+        // The shared fields describe the conditions only when every package has the same ones.
+        const uniform = packages.every((p) => p.private_package.unseal_condition_root === first.unseal_condition_root);
         return {
             packages,
-            fdt_seal: this.state!.fdt_seal!,
-            shared_unseal_template: first.unseal_template,
-            shared_unseal_condition_root: first.unseal_condition_root,
-            shared_metadata_root: this.state!.metadata_root,
+            ciphertext: this.state!.ciphertext!,
+            access: { subsets: this.state!.subsets },
+            shared_unseal_template: uniform ? first.unseal_template : undefined,
+            shared_unseal_condition_root: uniform ? first.unseal_condition_root : undefined,
+            shared_metadata_root: first.metadata_root,
             shared_proving_hints: this.buildSharedProvingHints(),
             vault_public_key: this.state!.vault_public_key,
         };
@@ -512,8 +516,7 @@ export class NihiliumSealingClient {
         return mapping;
     }
 
-    private clone_uncompiled_template(): UnsealConditionTemplate {
-        const t = this.unsealConditionTemplate;
+    private clone_uncompiled_template(t: UnsealConditionTemplate): UnsealConditionTemplate {
         const clone = new UnsealConditionTemplate(
             t.name,
             t.description,
@@ -540,8 +543,8 @@ export class NihiliumSealingClient {
 
     /**
      * Deterministic, stable-across-resumes storage key. Built from the identifying seal inputs
-     * (metadata root, threshold/search width, template inputs, data-stream mapping, and processor
-     * addresses) so the same seal always maps to the same slot.
+     * (metadata root, chain, access structure, templates, template inputs, data-stream mapping and
+     * processor identities) so the same seal always maps to the same slot.
      */
     private compute_storage_key(
         metadata_root: bigint,
@@ -550,8 +553,10 @@ export class NihiliumSealingClient {
     ): string {
         const descriptor = {
             metadata_root: metadata_root.toString(),
-            threshold: this.threshold,
-            search_width: this.search_width,
+            chain_id: this.chainId.toString(),
+            subsets: this.subsets,
+            template: this.unsealConditionTemplate.collection_id,
+            per_processor_templates: this.perProcessorTemplates.map((t) => t?.collection_id ?? null),
             template_inputs,
             data_stream_mapping,
             processors: this.processors.map((p) => p.server_address),

@@ -1,4 +1,3 @@
-import { cryptoTools } from "@nihilium/zkp-circuits";
 import { ethers, keccak256, Signer } from "ethers";
 import { ChainedProofWrapperV2 } from "../contract_wrappers/ChainedProofWrapperV2";
 import { toPaddedHex } from "../utils";
@@ -389,8 +388,8 @@ static async calculateUnsealRoot(unseal_proof_actions: UnsealProofAction[]): Pro
         
     }
 
-    console.log("Final root: ", toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS))
-    return toPaddedHex(BigInt(proof_state.current_hash) % cryptoTools.FIELD_MODULUS);
+    // The path hash: a full 32-byte Keccak value. It is a leaf of the tree a package's unseal root commits to.
+    return toPaddedHex(BigInt(proof_state.current_hash));
 }
 
 

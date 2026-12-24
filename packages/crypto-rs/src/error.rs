@@ -10,8 +10,6 @@ pub enum Error {
     InvalidPoint(String),
     /// A plaintext or chunk was out of the supported range.
     OutOfRange(String),
-    /// Authenticated decryption failed (wrong key or tampered ciphertext).
-    Decryption(String),
     /// Any other invalid input.
     Invalid(String),
 }
@@ -23,7 +21,6 @@ impl fmt::Display for Error {
             Error::NonCanonical(s) => write!(f, "non-canonical value: {s}"),
             Error::InvalidPoint(s) => write!(f, "invalid point: {s}"),
             Error::OutOfRange(s) => write!(f, "out of range: {s}"),
-            Error::Decryption(s) => write!(f, "decryption failed: {s}"),
             Error::Invalid(s) => write!(f, "invalid input: {s}"),
         }
     }

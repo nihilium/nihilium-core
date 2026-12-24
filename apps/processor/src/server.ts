@@ -2,75 +2,50 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { router as apiRouter } from './routes/api';
-import { Processor, deployedProtocolContracts, NETWORK_IDS, createRpcProvider, parseRpcEndpoints, cryptoTools } from '@nihilium/core';
+import { Processor, LocalKeyBackend, EnclaveKeyBackend, deployedProtocolContracts, createRpcProvider, parseRpcEndpoints } from '@nihilium-pq/core';
 import { buildPaymentVerifier } from './payment';
-//Only for debugging purposes
-//import { Processor, deployedProtocolContracts, NETWORK_IDS } from '../../../packages/privacy-lib/src/index';
-//import { Processor, deployedProtocolContracts, NETWORK_IDS } from '@nihilium/core/src/index';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { ethers } from 'ethers';
 import { createEvidenceStore } from './evidence';
 dotenv.config();
 const app = express();
-const PORT = process.env.PORT || 3000;
 
-// Processor key secrets: hex strings of at least 16 bytes (32 recommended) from which the Bandersnatch
-// signing and HE keys are derived (HKDF-SHA512, reduced mod the subgroup order; see crypto-rs `keys`).
-// Throws with the env var name/index on failure.
-function assertValidKeySecret(secret: string, label: string, purpose: 'signing' | 'he'): void {
-  const hex = secret.startsWith('0x') ? secret.slice(2) : secret;
-  if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length % 2 !== 0) {
-    throw new Error(`${label} is not a hex string.`);
+/** A required 32-byte secret from the environment, as 0x-prefixed hex. Never logged. */
+function secret32(name: string): string {
+  const raw = (process.env[name] ?? '').trim();
+  const hex = raw.startsWith('0x') ? raw.slice(2) : raw;
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+    throw new Error(`${name} must be set to 32 bytes of hex (64 characters). Generate one with: openssl rand -hex 32`);
   }
-  try {
-    cryptoTools.deriveKeypair('0x' + hex, purpose);
-  } catch (e) {
-    throw new Error(`${label} is not a valid key secret: ${(e as Error).message}`);
-  }
+  return '0x' + hex;
 }
 
-// Parses a comma-separated list of key secrets, validating every entry. registry-manager stores these
-// as lists; the node uses the first.
-function parseKeySecretList(raw: string | undefined, label: string, purpose: 'signing' | 'he'): string[] {
-  const keys = (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  keys.forEach((key, i) => assertValidKeySecret(key, `${label}[${i}]`, purpose));
-  return keys;
+/** The address of a deployed protocol contract on `chainId`; fails with the contract's name if it is missing. */
+function contractAddress(chainId: number, name: string): string {
+  const address = deployedProtocolContracts[chainId]?.[name]?.address as string | undefined;
+  if (!address) {
+    throw new Error(`${name} is not deployed on chain ${chainId} (no entry in the core deployment file)`);
+  }
+  return address;
 }
 
 async function main() {
-  // Unified env names (PROCESSOR_*), shared with registry-manager. No legacy
-  // fallbacks: the process fails if the expected variable is not set.
+  // Three secrets, none with a fallback: the process fails if one is missing.
+  //   PROCESSOR_PRIVATE_KEY   the staked Ethereum identity; signs package commitments and release receipts
+  //   PROCESSOR_SIGNING_SEED  seed of the hybrid (ECDSA P-521 + ML-DSA-87) key packages are signed with
+  //   PROCESSOR_STORAGE_KEY   wraps the one-time private keys that travel inside sealed packages;
+  //                           losing it makes every package this processor ever issued unrecoverable
+  // The last two are the key service, held by this process (a non-TEE guardian). They are replaced
+  // by PROCESSOR_KEY_SERVICE_URL when the key service is an enclave.
   const envProcessorPrivateKey = process.env.PROCESSOR_PRIVATE_KEY;
-  const signingKeys = parseKeySecretList(process.env.PROCESSOR_SIGNING_PRIVATE_KEYS, 'PROCESSOR_SIGNING_PRIVATE_KEYS', 'signing');
-  const heKeys = parseKeySecretList(process.env.PROCESSOR_HE_PRIVATE_KEYS, 'PROCESSOR_HE_PRIVATE_KEYS', 'he');
-  const envSigningPrivateKey = signingKeys[0];
-  const envHePrivateKey = heKeys[0];
 
   const argv = await yargs(hideBin(process.argv))
         .option('processor-private-key', {
             alias: 'ppk',
             type: 'string',
-            description: 'Private key for the processor wallet',
+            description: 'Private key of the staked Ethereum identity',
             required: !envProcessorPrivateKey,
-        })
-        .option('private-key-signing', {
-            alias: 'pk',
-            type: 'string',
-            description: 'Private key for the wallet',
-            required: !envSigningPrivateKey,
-        })
-        .option('private-key-private-he', {
-            alias: 'pkhe',
-            type: 'string',
-            description: 'Private key for the wallet',
-            required: !envHePrivateKey,
-        })
-        .option('contract-address', {
-            alias: 'ca',
-            type: 'string',
-            description: 'Datastream contract address',
-            required: !process.env.CHAINED_PROOF_CONTRACT_ADDRESS,
         })
         .option('rpc-url', {
             alias: 'rpc',
@@ -82,7 +57,6 @@ async function main() {
             alias: 'p',
             type: 'number',
             description: 'Port to run the server on',
-            default: 3005,
         })
         .option('chain-id', {
             alias: 'cid',
@@ -91,30 +65,42 @@ async function main() {
             required: !process.env.CHAIN_ID,
         }).argv;
 
-    const processorPrivateKey = (argv.processorPrivateKey || envProcessorPrivateKey) as string;
-    const privateKey = (argv.privateKey || envSigningPrivateKey) as string;
-    const privateKeyHE = (argv.privateKeyHE || envHePrivateKey) as string;
-    const chainId = (argv.chainId || process.env.CHAIN_ID || 1337) as number;  
-    const contractAddress = deployedProtocolContracts[chainId]["ChainedProofV2"]?.address as string;
-    const openingProofAddress = deployedProtocolContracts[chainId]["opening_proof"]?.address as string;
-    // const rpcUrl = (argv.rpcUrl || process.env.RPC_URL) as string;
-    // const chainId = (argv.chainId || process.env.CHAIN_ID || 1337) as number;
-    // const port = (argv.port || process.env.PORT || 3005) as number;
-  // Load environment variables
-  
+  const processorPrivateKey = (argv.processorPrivateKey || envProcessorPrivateKey) as string;
+  const chainId = Number(argv.chainId || process.env.CHAIN_ID);
+  // Where the key service runs. With PROCESSOR_KEY_SERVICE_URL it is an enclave (apps/tee-verifier)
+  // and this process holds no key that decrypts anything; the two secrets must then NOT be set here.
+  const keyServiceUrl = (process.env.PROCESSOR_KEY_SERVICE_URL ?? '').trim();
+  if (keyServiceUrl && (process.env.PROCESSOR_SIGNING_SEED || process.env.PROCESSOR_STORAGE_KEY)) {
+    throw new Error('PROCESSOR_KEY_SERVICE_URL is set: the key service is an enclave, so PROCESSOR_SIGNING_SEED and PROCESSOR_STORAGE_KEY must not be set in this process.');
+  }
+  const backend = keyServiceUrl
+    ? new EnclaveKeyBackend(keyServiceUrl)
+    : new LocalKeyBackend(secret32('PROCESSOR_SIGNING_SEED'), secret32('PROCESSOR_STORAGE_KEY'));
+
+  // The contracts this processor pins. A condition path must start with the opening step and must
+  // prove the reveal value published in a data stream, through these verifiers.
+  const config = {
+    chained_proof: contractAddress(chainId, 'ChainedProofV2'),
+    opening_verifier: contractAddress(chainId, 'OpeningVerifier'),
+    anchor: {
+      keccak_tree_entry: contractAddress(chainId, 'KeccakTreeEntry'),
+      merkle_tree_proof: contractAddress(chainId, 'MerkleTreeProof'),
+      top_level_merkle_proof: contractAddress(chainId, 'TopLevelMerkleProof'),
+    },
+    // Optional allow-list of data stream contracts; unset accepts any data stream a path names.
+    data_streams: (process.env.PROCESSOR_DATA_STREAMS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+      .map((a) => ethers.getAddress(a)),
+  };
+
   const rpcUrls = parseRpcEndpoints(argv.rpcUrl || process.env.RPC_URL);
 
-  const port = (argv.port || process.env.PORT || 3006) as number;
+  const port = Number(argv.port || process.env.PORT || 3006);
 
-  if (!privateKey || !contractAddress || rpcUrls.length === 0) {
-      throw new Error("Missing required configuration: private key, contract address, or RPC URL.");
+  if (rpcUrls.length === 0) {
+      throw new Error("Missing required configuration: RPC URL.");
   }
-
-  // Validate the resolved key secrets (covers secrets supplied via CLI, not just env).
-  assertValidKeySecret(privateKey, 'processor signing key secret', 'signing');
-  assertValidKeySecret(privateKeyHE, 'processor HE key secret', 'he');
-
-  console.log(chainId, rpcUrls.join(','), contractAddress);
+  // Hosts only: provider URLs can carry API keys.
+  console.log(`chain ${chainId}, ChainedProofV2 ${config.chained_proof}, OpeningVerifier ${config.opening_verifier}`);
 
   // Primary endpoint carries all traffic, the rest are rotating fallbacks. The network is static so
   // ethers trusts the configured chain id instead of performing an eth_chainId roundtrip (and throwing
@@ -138,14 +124,13 @@ async function main() {
   // decodes br/zstd, which exposes the Brotli decoder (CVE-2026-111497) to unauthenticated input.
   app.use(express.json({ limit: '50mb', inflate: false }));
   app.use(express.urlencoded({ extended: true, limit: '50mb', inflate: false }));
-   // Parse URL-encoded bodies
-  app.locals.processor = new Processor(
-    privateKey, 
-    privateKeyHE,     
-    contractAddress, 
-    openingProofAddress, 
-    wallet);
-    await app.locals.processor.initialize();
+  const processor = new Processor(
+    backend,
+    wallet,
+    { ...config, data_streams: config.data_streams.length > 0 ? config.data_streams : undefined });
+  app.locals.processor = processor;
+  const id = await processor.identity();
+  console.log(`Processor ${id.processor_id}, hybrid key id ${id.hybrid_key_id}, key service: ${keyServiceUrl ? 'enclave' : 'this process'}`);
   const paymentVerifier = buildPaymentVerifier(process.env, wallet.address);
   if (paymentVerifier) {
     console.log(`Payment verification enabled (${paymentVerifier.name}), processor ID: ${wallet.address}`);

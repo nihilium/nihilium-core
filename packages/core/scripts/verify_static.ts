@@ -59,8 +59,8 @@ const INTROSPECTED_ARGS: {
             ]);
             return [publicVerifier, forcedOpening];
         } catch {
-            // Fallback to deployment file (deploy_static used opening_proof for both)
-            const opening = deployments["opening_proof"]?.address;
+            // Fallback to deployment file (deploy_static uses OpeningVerifier for both)
+            const opening = deployments["OpeningVerifier"]?.address;
             if (!opening) {
                 throw new Error("Could not resolve ChainedProofV2 constructor args");
             }
@@ -249,7 +249,7 @@ async function main() {
         return knownDeployedContractsCache;
     };
 
-    // Optional filter: VERIFY_ONLY=ChainedProofV2,opening_proof
+    // Optional filter: VERIFY_ONLY=ChainedProofV2,OpeningVerifier
     const onlyFilter = process.env.VERIFY_ONLY
         ? new Set(process.env.VERIFY_ONLY.split(",").map((s) => s.trim()).filter(Boolean))
         : null;

@@ -1,13 +1,15 @@
 //! Sepolia (chain 11155111) policy.
 //!
-//! Contract pins verified against Sepolia on 2026-12-15 (`cast codehash`).
-//! `ws_checkpoint` is the finalized beacon root at that time; refresh it with
+//! Contract pins verified against Sepolia (`cast codehash`, two nodes): ChainedProofV2, the
+//! condition registry and the ImageRegistry on 2026-12-15; the v0.6 DatastreamRegistry, the
+//! OpeningVerifier and the three verifiers of the reveal-value anchor on 2026-12-24.
+//! `ws_checkpoint` is the finalized beacon root of 2026-12-15; refresh it with
 //! `cargo xtask checkpoint` before every release (it must be younger than
 //! `max_checkpoint_age_secs` when the image boots).
 //!
-//! DatastreamRegistry (`packages/registry/deployments-11155111.json`) and
-//! ImageRegistry (`contracts/deployments-11155111.json`) were deployed and pinned
-//! the same day.
+//! Addresses: `packages/registry/deployments-11155111.json`,
+//! `packages/core/scripts/deployed-contracts-11155111.json` and, for the ImageRegistry,
+//! `contracts/deployments-11155111.json`.
 
 use alloy_primitives::{address, b256};
 
@@ -27,14 +29,20 @@ pub fn policy() -> PolicyConfig {
         contract_registry_codehash: b256!(
             "3b3994349205935a2b27633d759082019304973e54798599b249ceeae23a3385"
         ),
-        datastream_registry: address!("682604a1122d27A088b1c1E8812AB77bD73f6f9E"),
+        datastream_registry: address!("D609037d972551292dE88C3F7FE9c615C35a268e"),
         datastream_registry_codehash: b256!(
-            "8fec8a1a5ed75a8b292c144d17999202211b766963ce20a30672adc96239d00f"
+            "083d8fea0508d3b862476c53519dd4326535c85a7a08287f3c068958f590b9ed"
         ),
         image_registry: address!("6988158332002f14a00E0431349710433a805757"),
         image_registry_codehash: b256!(
             "e5e2113c876210b6d470667f53570b73ffe80ca471a18dd49a380161354cf287"
         ),
+        // Step 0 of every condition path, and the verifiers through which a path must prove
+        // its reveal value in a data stream.
+        opening_verifier: address!("8b41fB54555038262B097F38657B9f5688D223bE"),
+        keccak_tree_entry: address!("21cbc7Df4006a987b6414680Df4dd7dDfc96937E"),
+        merkle_tree_proof: address!("6F8472a4d1f1c02b2B6811Bb5f68CBFd9aE76246"),
+        top_level_merkle_proof: address!("1f147fdBD415EccF5E95D1d86b85D02aDB522102"),
         beacon: BeaconChainSpec {
             genesis_time: 1655733600,
             genesis_validators_root: b256!(

@@ -95,7 +95,7 @@ export function printTable(title: string, results: Record<string, any>, labels: 
 export async function verifyInRunner(r: { proof?: any; ok: boolean }, arkvkPath: string): Promise<void> {
     if (!r.proof) return; // native bench verifies internally and reports ok itself
     const { createRequire } = await import("node:module");
-    const rs = createRequire(import.meta.url)("@nihilium/crypto-rs");
+    const rs = createRequire(import.meta.url)("@nihilium-pq/crypto-rs");
     const verifier = new rs.Groth16Verifier(fs.readFileSync(arkvkPath));
     r.ok = verifier.verify(Buffer.from(r.proof.proof.slice(2), "hex"), r.proof.publicSignals);
     verifier.free();

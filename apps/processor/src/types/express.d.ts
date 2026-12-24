@@ -1,4 +1,4 @@
-import type { Processor } from '@nihilium/core';
+import type { Processor } from '@nihilium-pq/core';
 import type { QuorumEvidenceStore } from '../evidence';
 import type { PaymentContext, PaymentVerifier } from '../payment/types';
 

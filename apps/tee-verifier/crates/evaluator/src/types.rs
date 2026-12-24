@@ -32,12 +32,29 @@ pub enum Step {
     },
 }
 
+/// Shows that a condition path is one of the paths a seal package is bound to: a Keccak
+/// Merkle proof from the path's hash to the package's unseal root.
+///
+/// A package commits to a tree of paths, so that a seal can offer alternatives (forks). The
+/// hash of a path is `current_hash` after its last step; an inner node is
+/// `keccak256(left || right)`. An empty proof says the root is the path hash itself.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PathProof {
+    /// The sibling at each level, from the leaf up. At most 256.
+    pub elements: Vec<B256>,
+    /// The position of the path in the tree: bit `i` set means the path is the right child
+    /// at level `i`.
+    pub index: U256,
+}
+
 /// What a sealed secret's condition commits to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConditionSpec {
-    /// The unseal root: `final.current_hash mod r` (BLS12-381 scalar field), as
-    /// committed to by the sealed data and the ZK opening proof.
-    pub expected_unseal_root: U256,
+    /// The unseal root of the seal package: the Merkle root over the hashes of the condition
+    /// paths the package is bound to. The opening step of the path outputs it.
+    pub expected_unseal_root: B256,
+    /// Where the evaluated path sits under that root.
+    pub path_proof: PathProof,
     /// `ProvingStateV2.initiator` of the canonical initial state.
     pub initiator: Address,
     /// Optional constraints on `final.outputs[index]`.
@@ -86,8 +103,10 @@ pub enum DoesNotHold {
     BadReturnData,
     #[error("chain does not end with a verify step")]
     UnfinishedChain,
-    #[error("unseal root mismatch")]
+    #[error("the path is not under the unseal root")]
     RootMismatch,
+    #[error("path proof has more than 256 levels")]
+    BadPathProof,
     #[error("required output {index} missing or different")]
     RequiredOutputMismatch { index: u32 },
 }

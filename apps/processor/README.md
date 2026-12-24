@@ -1,6 +1,8 @@
 # Processor Web Service
 
-A TypeScript-based web service for processing seal/unseal requests with durable quorum evidence storage.
+The operator service of a Nihilium processor: it answers seal and unseal requests and keeps a durable record of both.
+
+At sealing it returns a package of one-time public keys (P-521 and ML-KEM-1024), signed by the key service and by the staked Ethereum identity. At unsealing it checks that the request's condition path holds on-chain, stores the request, and only then releases the package's one-time private keys, encrypted to the requester.
 
 ## Features
 
@@ -30,14 +32,23 @@ npm run test:build
 
 - `GET /health` - Health check (includes evidence backend probe status)
 - `GET /status` - API status
-- `GET /get_public_keys` - Processor public keys
-- `GET /identity` - Processor identity
-- `POST /request_seal` - Seal (evidence persisted before 200)
-- `POST /request_unseal` - Unseal (evidence persisted before 200)
+- `GET /identity` - Staked identity, hybrid verifying key and its id, pinned contracts
+- `POST /request_seal` - Seal (paid when payment verification is on; evidence persisted before 200)
+- `POST /request_unseal` - Unseal (never paid, never authorised; the request is persisted before any key is released; a request that does not hold gets 400)
 
 ## Evidence quorum store
 
-Seal and unseal responses are **slashable**. The service persists each request/response to **N** configured backends and returns **200 only after at least W backends ack** durably (e.g. `3/3` or `3/5`). If quorum is not met, the client receives **503** and no success body.
+Seal and unseal responses are **slashable**. The service persists to **N** configured backends and continues **only after at least W backends ack** durably (e.g. `3/3` or `3/5`). If quorum is not met, the client receives **503** and no success body.
+
+Three kinds of record are written:
+
+| `op` | Written | Contents |
+|------|---------|----------|
+| `seal` | before the seal response is sent | the request, the package and both signatures |
+| `unseal` | after the request is verified, **before** any key is released | the full request (openings, condition path, proofs) and its hash |
+| `release` | after the release | the receipt: hash of the released keys and its signature |
+
+The `unseal` record is the operator's defence if a release is later challenged as early: it shows the conditions that held. Released keys are never stored.
 
 | Mode | `EVIDENCE_QUORUM` | `EVIDENCE_BACKENDS` |
 |------|-------------------|---------------------|
@@ -73,9 +84,7 @@ S3 backends use standard AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCES
 
 ### Stored payload
 
-Each record contains: `id` (SHA-256 of canonical JSON), `op`, `at`, `request`, `response`, `meta` (chain id, public keys, unseal root hash when present). Local backends use atomic write + `fsync` + rename under `records/`.
-
-**Limitation:** Witness data inside `@nihilium/core` (e.g. seal circuit secrets) is not persisted unless core is extended later. Unseal requests already include full proof bundles in the HTTP body.
+Each record contains: `id` (SHA-256 of canonical JSON), `op`, `at`, `request`, `response`, `meta` (chain id, processor id, hybrid key id, package hash, and the request hash for `unseal` and `release`). Local backends use atomic write + `fsync` + rename under `records/`.
 
 ### Failure behavior
 
@@ -93,11 +102,12 @@ PORT=3006
 NODE_ENV=development
 RPC_URL=https://sepolia-rollup.arbitrum.io/rpc
 CHAIN_ID=421614
-CHAINED_PROOF_CONTRACT_ADDRESS=0x...
-OPENING_PROOF_ADDRESS=0x...
-PRIVATE_KEY=0x...
-PRIVATE_KEY_HE=0x...
+PROCESSOR_PRIVATE_KEY=0x...     # staked Ethereum identity
+PROCESSOR_SIGNING_SEED=...      # 32 bytes hex: hybrid signing key of the key service
+PROCESSOR_STORAGE_KEY=...       # 32 bytes hex: wraps one-time keys; losing it loses every package
 ```
+
+The contract addresses (`ChainedProofV2`, `OpeningVerifier` and the data stream inclusion verifiers) come from the deployment file of `@nihilium-pq/core` for `CHAIN_ID`; the service refuses to start if one is missing. See `.env.example` for the full list.
 
 ## Docker
 

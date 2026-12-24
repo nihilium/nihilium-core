@@ -1,8 +1,8 @@
 import { dts } from 'rollup-plugin-dts';
 import { nodeResolve } from '@rollup/plugin-node-resolve';
 
-// Produce self-contained .d.ts files with zero @nihilium/* (or any bare) imports. node-resolve is given the 'browser' + 'types'
-// conditions so @nihilium/core resolves to its browser stub declarations
+// Produce self-contained .d.ts files with zero @nihilium-pq/* (or any bare) imports. node-resolve is given the 'browser' + 'types'
+// conditions so @nihilium-pq/core resolves to its browser stub declarations
 // (index.browser.d.ts) -- matching the browser runtime this SDK bundles, where
 // Processor/DataStream/Persistence are stubs. respectExternal follows into and inlines
 // external .d.ts files rather than leaving bare imports behind.
@@ -21,8 +21,8 @@ const shared = {
       compilerOptions: {
         baseUrl: '.',
         paths: {
-          '@nihilium/core': ['../core/dist/index.browser.d.ts'],
-          '@nihilium/core/types': ['../core/dist/types/public.d.ts'],
+          '@nihilium-pq/core': ['../core/dist/index.browser.d.ts'],
+          '@nihilium-pq/core/types': ['../core/dist/types/public.d.ts'],
         },
       },
     }),

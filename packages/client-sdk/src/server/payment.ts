@@ -1,5 +1,5 @@
-import { PROCESSOR_TOKEN_PATH, normalizeProcessorToken } from '@nihilium/core';
-import type { PaymentProvider, ProcessorToken } from '@nihilium/core';
+import { PROCESSOR_TOKEN_PATH, normalizeProcessorToken } from '@nihilium-pq/core';
+import type { PaymentProvider, ProcessorToken } from '@nihilium-pq/core';
 
 /**
  * Server-side payment helper for the Nihilium protocol.

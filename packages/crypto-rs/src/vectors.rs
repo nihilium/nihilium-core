@@ -2,13 +2,11 @@
 //! are consumed by the circom equivalence tests, the Solidity and forge tests, and the TypeScript tests.
 //! `nihilium-cli vectors` regenerates them; `--check` (also run by `cargo test`) fails if they are stale.
 use crate::curve::{self, Affine};
-use crate::elgamal;
-use crate::field::{fq_to_dec, fs_to_dec, random_bits, random_fq, random_fs, Fq, Fs};
-use crate::keys::{self, Keypair};
+use crate::field::{fq_to_dec, fs_to_dec, random_fq, random_fs, Fq, Fs};
 use crate::params::{self, domain};
-use crate::{dleq, ecies, pok, poseidon2, schnorr};
+use crate::poseidon2;
 use ark_ff::{AdditiveGroup, Field, One, Zero};
-use rand::{RngCore, SeedableRng};
+use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -131,148 +129,11 @@ fn exceptional_pair() -> Value {
     panic!("no exceptional pair found");
 }
 
-fn schnorr_vectors() -> Value {
-    let mut r = rng(3);
-    let mut cases = Vec::new();
-    for _ in 0..4 {
-        let kp = Keypair::generate(&mut r);
-        let m = random_fq(&mut r);
-        let mut aux = [0u8; 32];
-        r.fill_bytes(&mut aux);
-        let sig = schnorr::sign_with_aux(&kp.sk, &m, &aux).unwrap();
-        cases.push(json!({
-            "sk": fs_to_dec(&kp.sk),
-            "pk": pt(&kp.pk),
-            "pk_quarter": pt(&curve::quarter(&kp.pk).unwrap()),
-            "m": fq_to_dec(&m),
-            "R": pt(&sig.r),
-            "R_quarter": pt(&curve::quarter(&sig.r).unwrap()),
-            "s": fs_to_dec(&sig.s),
-            "c": fq_to_dec(&schnorr::challenge(&sig.r, &kp.pk, &m)),
-        }));
-    }
-    json!({ "meta": header("schnorr.json"), "cases": cases })
-}
-
-fn elgamal_vectors() -> Value {
-    let mut r = rng(4);
-    let kp = Keypair::generate(&mut r);
-    let mut cases = Vec::new();
-    let max = (num_bigint::BigUint::from(1u32) << elgamal::MESSAGE_BITS) - 1u32;
-    for m in [num_bigint::BigUint::zero(), max, random_bits(&mut r, 248)] {
-        let nonces: Vec<Fs> = (0..elgamal::NUM_CHUNKS).map(|_| random_fs(&mut r)).collect();
-        let ct = elgamal::encrypt_with_nonces(&m, &kp.pk, &nonces).unwrap();
-        cases.push(json!({
-            "message": m.to_str_radix(10),
-            "chunks": elgamal::split(&m).unwrap().iter().map(|c| c.to_string()).collect::<Vec<_>>(),
-            "nonces": nonces.iter().map(fs_to_dec).collect::<Vec<_>>(),
-            "ephemeral_keys": ct.ephemeral.iter().map(pt).collect::<Vec<_>>(),
-            "encrypted_messages": ct.points.iter().map(pt).collect::<Vec<_>>(),
-        }));
-    }
-    json!({
-        "meta": header("elgamal.json"),
-        "bits_per_chunk": elgamal::BITS_PER_CHUNK,
-        "num_chunks": elgamal::NUM_CHUNKS,
-        "sk": fs_to_dec(&kp.sk),
-        "pk": pt(&kp.pk),
-        "cases": cases,
-    })
-}
-
-fn ecies_vectors() -> Value {
-    let mut r = rng(5);
-    let kp = Keypair::generate(&mut r);
-    let mut cases = Vec::new();
-    for msg in [&b""[..], b"nihilium", &[0xA5u8; 48]] {
-        let e = random_fs(&mut r);
-        let mut iv = [0u8; 12];
-        r.fill_bytes(&mut iv);
-        let c = ecies::encrypt_with(&kp.pk, msg, &e, iv).unwrap();
-        cases.push(json!({
-            "plaintext": hex::encode(msg),
-            "e": fs_to_dec(&e),
-            "blob": serde_json::to_value(ecies::EciesBlob::from_ciphertext(&c)).unwrap(),
-        }));
-    }
-    json!({ "meta": header("ecies.json"), "sk": fs_to_dec(&kp.sk), "pk": pt(&kp.pk), "cases": cases })
-}
-
-fn dleq_vectors() -> Value {
-    let mut r = rng(6);
-    let kp = Keypair::generate(&mut r);
-    let ek = curve::mul_base(&random_fs(&mut r));
-    let part = dleq::prove_partial(&kp.sk, &ek, &mut r);
-    json!({
-        "meta": header("dleq.json"),
-        "sk": fs_to_dec(&kp.sk),
-        "pk": pt(&kp.pk),
-        "ek": pt(&ek),
-        "partial": serde_json::to_value(dleq::SerializedPartial::from_partial(&part)).unwrap(),
-    })
-}
-
-fn pok_vectors() -> Value {
-    let mut r = rng(7);
-    let mut cases = Vec::new();
-    for key_type in [0u8, 1u8] {
-        let kp = Keypair::generate(&mut r);
-        let mut registry = [0u8; 20];
-        let mut sender = [0u8; 20];
-        r.fill_bytes(&mut registry);
-        r.fill_bytes(&mut sender);
-        let ctx = pok::PokContext { chain_id: 31337, registry, sender, key_type };
-        let k = random_fs(&mut r);
-        let p = pok::prove_with_nonce(&kp.sk, &ctx, &k).unwrap();
-        cases.push(json!({
-            "sk": fs_to_dec(&kp.sk),
-            "chain_id": ctx.chain_id,
-            "registry": format!("0x{}", hex::encode(registry)),
-            "sender": format!("0x{}", hex::encode(sender)),
-            "key_type": key_type,
-            "k": fs_to_dec(&k),
-            "key": pt(&p.key),
-            "R": pt(&p.r),
-            "s": fs_to_dec(&p.s),
-            "Q": pt(&p.q),
-            "challenge": fs_to_dec(&pok::challenge(&ctx, &p.key, &p.r)),
-            "abi": format!("0x{}", hex::encode(pok::abi_encode_args(&ctx, &p))),
-        }));
-    }
-    json!({ "meta": header("pok.json"), "tag_hash": format!("0x{}", hex::encode(pok::tag_hash())), "cases": cases })
-}
-
-fn keyderiv_vectors() -> Value {
-    let mut r = rng(8);
-    let mut cases = Vec::new();
-    for len in [16usize, 32, 32] {
-        let mut secret = vec![0u8; len];
-        r.fill_bytes(&mut secret);
-        let hex_secret = format!("0x{}", hex::encode(&secret));
-        let he = keys::derive_he_keypair(&hex_secret).unwrap();
-        let sig = keys::derive_signing_keypair(&hex_secret).unwrap();
-        cases.push(json!({
-            "secret": hex_secret,
-            "he_sk": fs_to_dec(&he.sk),
-            "he_pk": pt(&he.pk),
-            "signing_sk": fs_to_dec(&sig.sk),
-            "signing_pk": pt(&sig.pk),
-        }));
-    }
-    json!({ "meta": header("keyderiv.json"), "cases": cases })
-}
-
 /// File name to pretty-printed JSON (ending in a newline).
 pub fn generate_all() -> BTreeMap<&'static str, String> {
-    let all: [(&str, Value); 8] = [
+    let all: [(&str, Value); 2] = [
         ("poseidon2.json", poseidon2_vectors()),
         ("curve.json", curve_vectors()),
-        ("schnorr.json", schnorr_vectors()),
-        ("elgamal.json", elgamal_vectors()),
-        ("ecies.json", ecies_vectors()),
-        ("dleq.json", dleq_vectors()),
-        ("pok.json", pok_vectors()),
-        ("keyderiv.json", keyderiv_vectors()),
     ];
     all.into_iter().map(|(k, v)| (k, serde_json::to_string_pretty(&v).unwrap() + "\n")).collect()
 }

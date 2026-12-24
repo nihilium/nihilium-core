@@ -1,18 +1,18 @@
 /**
  * Datastream registry business logic
  *
- * Mirrors src/lib/processor.ts but for DatastreamClient.
+ * Mirrors src/lib/processor.ts but for DatastreamClient. A datastream operator is
+ * its Ethereum address: there are no keys to manage.
  * Pure async functions — zero terminal I/O.
  */
 
-import { DatastreamClient } from "@nihilium/registry";
-import type { PendingRemoval } from "@nihilium/registry";
+import { DatastreamClient } from "@nihilium-pq/registry";
+import type { PendingRemoval } from "@nihilium-pq/registry";
 import type {
   DatastreamConfig,
   DatastreamMetadata,
   DatastreamOnChainInfo,
-  DatastreamKeyRecord,
-} from "@nihilium/registry";
+} from "@nihilium-pq/registry";
 import { ZeroAddress } from "ethers";
 
 // ---------------------------------------------------------------------------
@@ -47,7 +47,6 @@ export async function getDatastreamStatus(cfg: DatastreamConfig): Promise<Datast
 export async function registerDatastream(cfg: DatastreamConfig): Promise<void> {
   const c = await client(cfg);
   await c.register();
-  await c.addAllKeys();
 }
 
 export async function updateDatastreamMetadata(
@@ -56,22 +55,6 @@ export async function updateDatastreamMetadata(
 ): Promise<void> {
   const c = await client(cfg);
   await c.updateMetadata(metadata);
-}
-
-// ---------------------------------------------------------------------------
-// Key management
-// ---------------------------------------------------------------------------
-
-export async function getActiveKeys(cfg: DatastreamConfig): Promise<DatastreamKeyRecord[]> {
-  return (await client(cfg)).getActiveKeys();
-}
-
-export async function getAllKeys(cfg: DatastreamConfig): Promise<DatastreamKeyRecord[]> {
-  return (await (await client(cfg)).getOnChainInfo()).keys;
-}
-
-export async function deactivateKey(cfg: DatastreamConfig, keyId: string): Promise<void> {
-  await (await client(cfg)).deactivateKey(keyId);
 }
 
 // ---------------------------------------------------------------------------

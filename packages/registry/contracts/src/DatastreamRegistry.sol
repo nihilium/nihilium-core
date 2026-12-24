@@ -4,7 +4,6 @@ pragma solidity ^0.8.0;
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "./lib/Bandersnatch.sol";
 import "./Interfaces.sol";
 
 /// @title DatastreamRegistry
@@ -19,20 +18,15 @@ import "./Interfaces.sol";
 ///
 ///         The same committee-governed approved-token list (add-only) and
 ///         independent `rewardRecipient` / `slashingAuthority` pattern apply.
+///
+///         An operator is its Ethereum address: the address that registers, stakes
+///         and writes to its IDataStream contract. There is no separate operator key.
 contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
     using SafeERC20 for IERC20;
 
     // -------------------------------------------------------------------------
     // Types
     // -------------------------------------------------------------------------
-
-    /// @dev Per-key record.  Key ID = keccak256(abi.encodePacked(keyX, keyY)).
-    struct KeyInfo {
-        uint256 keyX;
-        uint256 keyY;
-        address owner;          // operator Ethereum address
-        uint256 deactivatedAt;  // block.timestamp when deactivated; 0 = active
-    }
 
     /// @dev Human-readable metadata.
     struct DatastreamMetadata {
@@ -63,9 +57,6 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
     // -------------------------------------------------------------------------
 
     mapping(address => DatastreamInfo) public datastreams;
-    mapping(bytes32 => KeyInfo)        public keys;
-    mapping(address => bytes32[])      public operatorKeys;
-    mapping(bytes32 => bool)           public keyRegistered;
     mapping(address => bool)           public contractRegistered;
 
     /// @dev stakes[operator][token] — token == address(0) means ETH.
@@ -109,18 +100,6 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
         uint256 amount
     );
 
-    event KeyAdded(
-        address indexed operator,
-        bytes32 indexed keyId,
-        uint256 keyX,
-        uint256 keyY
-    );
-    event KeyDeactivated(
-        address indexed operator,
-        bytes32 indexed keyId,
-        uint256 deactivatedAt
-    );
-
     event MetadataUpdated(address indexed operator);
 
     event GracePeriodUpdateQueued(
@@ -132,7 +111,6 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
 
     event Slashed(
         address indexed operator,
-        bytes32 indexed keyId,
         address indexed token,
         uint256 amount,
         address rewardRecipient
@@ -192,7 +170,8 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
         string calldata url,
         string calldata tor
     ) external {
-        require(!datastreams[msg.sender].active,         "DatastreamRegistry: already registered");
+        // An operator registers once: a slashed operator cannot come back under the same address.
+        require(datastreams[msg.sender].contractAddress == address(0), "DatastreamRegistry: already registered");
         require(datastreamContract != address(0),        "DatastreamRegistry: zero contract address");
         require(!contractRegistered[datastreamContract], "DatastreamRegistry: contract already registered");
         require(gracePeriodSeconds > 0,                   "DatastreamRegistry: grace period must be > 0");
@@ -301,55 +280,6 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
     }
 
     // -------------------------------------------------------------------------
-    // Key management
-    // -------------------------------------------------------------------------
-
-    /// @notice Signing keys carry key type 1 in the proof-of-possession challenge (as ProcessorRegistry's
-    ///         KeyType.Signing); the registry address in the challenge keeps the two registries apart.
-    uint256 public constant SIGNING_KEY_TYPE = 1;
-
-    /// @notice Add a Bandersnatch signing key with a proof of possession of its secret scalar (see
-    ///         ProcessorRegistry.addKey and crypto-rs `pok`).
-    function addKey(
-        uint256 keyX,
-        uint256 keyY,
-        uint256 proofRx,
-        uint256 proofRy,
-        uint256 proofS,
-        uint256 quarterX,
-        uint256 quarterY
-    ) external onlyActiveOperator(msg.sender) {
-        bytes32 keyId = keccak256(abi.encodePacked(keyX, keyY));
-        require(!keyRegistered[keyId], "DatastreamRegistry: key already registered");
-        require(
-            Bandersnatch.verifyPoK(
-                msg.sender, SIGNING_KEY_TYPE, keyX, keyY, proofRx, proofRy, proofS, quarterX, quarterY
-            ),
-            "DatastreamRegistry: invalid key PoK"
-        );
-
-        keyRegistered[keyId] = true;
-        keys[keyId] = KeyInfo({
-            keyX:          keyX,
-            keyY:          keyY,
-            owner:         msg.sender,
-            deactivatedAt: 0
-        });
-        operatorKeys[msg.sender].push(keyId);
-
-        emit KeyAdded(msg.sender, keyId, keyX, keyY);
-    }
-
-    /// @notice Deactivate one of the caller's keys.
-    function deactivateKey(bytes32 keyId) external {
-        KeyInfo storage k = keys[keyId];
-        require(k.owner == msg.sender,  "DatastreamRegistry: not key owner");
-        require(k.deactivatedAt == 0,   "DatastreamRegistry: key already inactive");
-        k.deactivatedAt = block.timestamp;
-        emit KeyDeactivated(msg.sender, keyId, block.timestamp);
-    }
-
-    // -------------------------------------------------------------------------
     // Metadata
     // -------------------------------------------------------------------------
 
@@ -408,21 +338,15 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
     // Slashing
     // -------------------------------------------------------------------------
 
-    /// @notice Slash all active + pending stake in `token` held by the owner
-    ///         of `keyId`.  Sends funds to `rewardRecipient`.
-    function slash(bytes32 keyId, address token)
+    /// @notice Slash all active + pending stake in `token` held by `operator`
+    ///         and deactivate it. Sends funds to `rewardRecipient`.
+    function slash(address operator, address token)
         external
         onlySlashingAuthority
         nonReentrant
     {
-        KeyInfo storage k = keys[keyId];
-        require(k.owner != address(0), "DatastreamRegistry: key not found");
-
-        address operator = k.owner;
-
-        if (k.deactivatedAt == 0) {
-            k.deactivatedAt = block.timestamp;
-        }
+        require(datastreams[operator].contractAddress != address(0), "DatastreamRegistry: unknown operator");
+        datastreams[operator].active = false;
 
         uint256 activeStake = stakes[operator][token];
         if (activeStake > 0) stakes[operator][token] = 0;
@@ -435,7 +359,7 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
         }
 
         uint256 total = activeStake + pendingAmount;
-        emit Slashed(operator, keyId, token, total, rewardRecipient);
+        emit Slashed(operator, token, total, rewardRecipient);
 
         if (total > 0) {
             _transfer(token, rewardRecipient, total);
@@ -488,19 +412,6 @@ contract DatastreamRegistry is ReentrancyGuard, IDatastreamRegistry {
 
     function getDatastreamInfo(address operator) external view returns (DatastreamInfo memory) {
         return datastreams[operator];
-    }
-
-    function getKeyInfo(bytes32 keyId) external view returns (KeyInfo memory) {
-        return keys[keyId];
-    }
-
-    function isKeyActive(bytes32 keyId) external view returns (bool) {
-        KeyInfo storage k = keys[keyId];
-        return k.owner != address(0) && k.deactivatedAt == 0;
-    }
-
-    function getOperatorKeys(address operator) external view returns (bytes32[] memory) {
-        return operatorKeys[operator];
     }
 
     function getAllowedTokens() external view returns (address[] memory) {

@@ -4,7 +4,6 @@ export { NihiliumSealingClient, NihiliumSealingStatus } from "./sealing_client";
 export { NihiliumUnsealingClient, NihiliumUnsealingStatus } from "./unsealing_client";
 export type { NihiliumUnsealingClientOptions, StartUnsealingOptions } from "./unsealing_client";
 export {
-    NihiliumEncryptionMode,
     ProcessorSealPhase,
     ProcessorUnsealPhase,
     InMemorySealingStateStore,

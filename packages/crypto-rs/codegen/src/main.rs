@@ -24,7 +24,6 @@ use std::path::{Path, PathBuf};
 struct SuiteFile {
     suite: Suite,
     hash: HashCfg,
-    dlog: DlogCfg,
 }
 #[derive(Deserialize)]
 struct Suite {
@@ -45,12 +44,6 @@ struct HashCfg {
     rounds_f: usize,
     rounds_p: usize,
     sponge: String,
-}
-#[derive(Deserialize)]
-struct DlogCfg {
-    bits_per_chunk: u32,
-    num_chunks: u32,
-    decode_bits: u32,
 }
 #[derive(Deserialize)]
 struct FieldFile {
@@ -215,9 +208,6 @@ fn gen_rust(p: &Params) -> String {
     }
     writeln!(s, "pub const SUBGROUP_ORDER_BITS: u32 = {};", p.curve.subgroup_order_bits).unwrap();
     writeln!(s, "pub const COFACTOR: u64 = {};\n", p.curve.cofactor).unwrap();
-    writeln!(s, "pub const DLOG_BITS_PER_CHUNK: u32 = {};", p.suite.dlog.bits_per_chunk).unwrap();
-    writeln!(s, "pub const DLOG_NUM_CHUNKS: u32 = {};", p.suite.dlog.num_chunks).unwrap();
-    writeln!(s, "pub const DLOG_DECODE_BITS: u32 = {};\n", p.suite.dlog.decode_bits).unwrap();
     writeln!(s, "pub mod domain {{").unwrap();
     for (k, v) in &p.domains.ids {
         writeln!(s, "    pub const {k}: u64 = {v};").unwrap();
@@ -391,7 +381,6 @@ fn gen_ts(p: &Params) -> String {
         writeln!(s, "    {k}: {v},").unwrap();
     }
     writeln!(s, "}} as const;\nexport type DomainName = keyof typeof DOMAINS;").unwrap();
-    writeln!(s, "export const DLOG = {{ bitsPerChunk: {}, numChunks: {}, decodeBits: {} }} as const;", p.suite.dlog.bits_per_chunk, p.suite.dlog.num_chunks, p.suite.dlog.decode_bits).unwrap();
     s
 }
 

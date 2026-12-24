@@ -82,7 +82,7 @@ export interface NihiliumPaymentProviderOptions {
  * to the Nihilium backend — the API key never reaches the browser.
  *
  * The server serves `PROCESSOR_TOKEN_PATH`; `NihiliumServerPayment` in
- * `@nihilium/client-sdk/server` is the Node half. The proxy spends the developer's
+ * `@nihilium-pq/client-sdk/server` is the Node half. The proxy spends the developer's
  * credits, so pass `headers` with a credential the server checks.
  */
 export class NihiliumPaymentProvider implements PaymentProvider {

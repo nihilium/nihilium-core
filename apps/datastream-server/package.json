@@ -1,6 +1,6 @@
 {
-  "name": "datastream-server",
-  "version": "2.3.0",
+  "name": "@nihilium-pq/datastream-server",
+  "version": "3.0.0",
   "description": "Webservice for EVMDataStream",
   "main": "dist/server.js",
   "scripts": {
@@ -19,7 +19,7 @@
     
     "express": "^5.3.0",
     "fixed-merkle-tree": "^0.7.3",
-    "@nihilium/core": "*",
+    "@nihilium-pq/core": "*",
     "yargs": "^17.7.2"
   },
   "devDependencies": {

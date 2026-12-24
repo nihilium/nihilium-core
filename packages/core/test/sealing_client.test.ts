@@ -1,19 +1,21 @@
-import "./helpers/local_circuits";
+// The sealing and unsealing clients against in-process processors on Hardhat: what they persist,
+// how they resume after a crash without paying twice, what they do with a processor that releases
+// wrong keys, and seals whose processors have different conditions.
 import { expect } from "chai";
-import * as crypto from "crypto";
 import chai from "chai";
 import chaiAsPromised from "chai-as-promised";
-import axios from "axios";
-import { cryptoTools } from "@nihilium/zkp-circuits";
-chai.use(chaiAsPromised);
+import hre from "hardhat";
+import * as sealCrypto from "@nihilium-pq/seal-crypto";
 
-import { Processor } from "../src/lib/processor/processor";
-import { IDualDataStream } from "../src/lib/data_stream/types";
-import { EVMDataStreamDualMerkleNonZK } from "../src/lib/data_stream/EVMDataStreamDualMerkleNonZK";
 import { ClientSingleShareSealingProcess } from "../src/lib/client/client_single_share_sealing";
+import { WrongReleaseError } from "../src/lib/client/client_single_share_unsealing";
 import { UnsealPathProducer } from "../src/lib/unseal_conditions/UnsealPathProducer";
-import { ModuleProof, ProofProductionContext, UnsealConditionModule } from "../src/lib/unseal_conditions/modules";
+import { ModuleProof, ProofProductionContext, StandardModuleLibrary, UnsealConditionModule } from "../src/lib/unseal_conditions/modules";
+import { StandardProofLibrary } from "../src/lib/unseal_conditions/proofs";
+import { UnsealConditionProof } from "../src/lib/unseal_conditions/proofs/types";
 import { UnsealConditionTemplate as UCTemplate } from "../src/lib/unseal_conditions/collections/UnsealConditionTemplate";
+import { UnsealConditionCollection } from "../src/lib/unseal_conditions/collections/UnsealConditionCollection";
+import { DefaultAnchoredOpeningProofModule } from "../src/lib/unseal_conditions/modules/standard_modules/default_anchored_opening_module";
 import { DefaultUnsealingClient } from "../src/lib/client/scenarios/default_unsealing_client";
 import {
     NihiliumSealingClient,
@@ -26,352 +28,359 @@ import {
     InMemoryUnsealingStateStore,
     hashRequestBody,
 } from "../src/lib/client";
-import { ProcessorEndpoint, PROTOCOL_PROCESSOR_PATHS, SingleSealRequest, SingleUnsealRequest, VaultPublicKey } from "../src/types/protocol/common";
+import { SealProgressEvent, SealProgressStage, SerializedSealingState, SerializedUnsealingState } from "../src/lib/client/types";
+import { KeyBackend, LocalKeyBackend } from "../src/lib/processor/key_backend";
+import { Processor } from "../src/lib/processor/processor";
+import { NihiliumSeal, ProcessorEndpoint, UnsealRequest } from "../src/types/protocol/common";
 import { encryptForVault, vaultPublicKeyFor } from "../src/lib/vault/vault_crypto";
-import { ethers } from "hardhat";
-import { Signer } from "ethers";
-import { IDataStreamPersistence } from "../src/lib/persistence/types";
-import { DataStreamFilePersistence } from "../src/lib/persistence/DataStreamFilePersistence";
-import { UnsealConditionTemplate } from "../src/lib/unseal_conditions/collections/UnsealConditionTemplate";
 import { createRevealOnlyCollection } from "../src/lib/unseal_conditions/templates/reveal_only_template";
-import { UnsealConditionCollection } from "../src/lib/unseal_conditions/collections/UnsealConditionCollection";
-import { createKeccakMerkelTree } from "../src/lib/utils";
-import { NETWORK_IDS, deployedProtocolContracts } from "../src/static_contracts";
-import { NihiliumSeal } from "../src/types/protocol/common";
+import { NETWORK_IDS, toAddressMap } from "../src/static_contracts";
+import { deploy, randomWord, routeTo, SealEnvironment, setupSealEnvironment } from "./helpers/seal_env";
 
-// Small combinatorial config keeps the (real, IPFS-fetched, Groth16) proving cost tractable.
+chai.use(chaiAsPromised);
+const { ethers } = hre;
+
 const N = 3; // processors
 const K = 2; // threshold
-const M = 1; // search width
-const binomial = (n: number, k: number) => {
-    let r = 1;
-    for (let i = 0; i < k; i++) r = (r * (n - i)) / (i + 1);
-    return Math.round(r);
-};
 
-describe("NihiliumSealingClient + NihiliumUnsealingClient combinatorial-threshold", () => {
+/** A store that keeps the states it saved, so a test can read what a crashed client left behind. */
+class RecordingStore<T> {
+    states = new Map<string, string>();
+    save(key: string, state: T) { this.states.set(key, JSON.stringify(state)); }
+    load(key: string): T | null { const raw = this.states.get(key); return raw ? JSON.parse(raw) : null; }
+    clear(key: string) { this.states.delete(key); }
+    only(): T {
+        expect(this.states.size).to.equal(1);
+        return JSON.parse([...this.states.values()][0]);
+    }
+}
+
+// A condition step that always holds, as a module: lets a test give one processor a longer path
+// than the others without needing a circuit.
+const TestStepProof = new UnsealConditionProof({
+    name: "TestStepProof", addressMapKey: "TestVerifyAlwaysTrue", version: "1.0.0",
+    public_signals: { flag: [0, 1] }, complexity_score: 1,
+});
+class TestStepModule extends UnsealConditionModule {
+    constructor(proofLibrary: any) {
+        super("TestStepModule", "Test step", proofLibrary);
+        this.inputs = {};
+        const id = this.addProof(proofLibrary.getProof("TestVerifyAlwaysTrue"));
+        this.outputs = { flag: { name: "flag", type_order: ["Boolean"], proof_key: id, signal_key: "flag", description: "always set" } };
+    }
+    override async produce(): Promise<ModuleProof> {
+        TestStepModule.produced++;
+        return { proofs: ["0x"], public_inputs: [[ethers.ZeroHash]], outputs: {} };
+    }
+    static produced = 0;
+}
+class TestProofLibrary extends StandardProofLibrary {
+    constructor() { super(); this.standard["TestVerifyAlwaysTrue"] = TestStepProof; }
+}
+class TestModuleLibrary extends StandardModuleLibrary {
+    constructor() { super(); this.standard["TestStepModule"] = TestStepModule; }
+}
+
+describe("NihiliumSealingClient + NihiliumUnsealingClient", function () {
+    this.timeout(900_000);
+
+    let env: SealEnvironment;
     let processors: Processor[] = [];
     let endpoints: ProcessorEndpoint[] = [];
-    let data_stream: IDualDataStream;
-    let revealOnlyTemplate: { collection: UnsealConditionCollection; template: UnsealConditionTemplate };
-    let signers: Signer[];
+    let restore: () => void;
+    const calls = { seal: 0, unseal: 0 };
 
-    // A seal produced once and reused by the unseal tests (each seal is 3 real ZK proofs).
-    let sharedVaultPublicKey: VaultPublicKey;
+    // A seal produced once and reused by the unseal tests.
     let sharedSeal: NihiliumSeal;
 
-    // Count of paid seal POSTs dispatched (proxy for processor charges).
-    let sealPostCount = 0;
-    let originalPost: typeof axios.post;
+    const metadataRoot = () => BigInt(randomWord());
+    const revealOnly = () => createRevealOnlyCollection(NETWORK_IDS.CUSTOM).template;
 
-    before(async () => {
-        signers = (await ethers.getSigners()) as unknown as Signer[];
-
-        // ---- Deploy the protocol contracts (mirrors full.test.ts) ----
-        const openingProofC = await ethers.getContractFactory("opening_proof");
-        const openingProof = await openingProofC.deploy();
-        deployedProtocolContracts[NETWORK_IDS.CUSTOM]["opening_proof"] = {
-            address: await openingProof.getAddress(),
-            bytecode: openingProofC.bytecode,
-            abi: openingProofC.interface.fragments.map((f: any) => f),
-        };
-
-        const topLevelMerkleProofC = await ethers.getContractFactory("TopLevelMerkleProof");
-        const topLevelMerkleProof = await topLevelMerkleProofC.deploy();
-        deployedProtocolContracts[NETWORK_IDS.CUSTOM]["TopLevelMerkleProof"] = {
-            address: await topLevelMerkleProof.getAddress(),
-            bytecode: topLevelMerkleProofC.bytecode,
-            abi: topLevelMerkleProofC.interface.fragments.map((f: any) => f),
-        };
-
-        const subTreeMerkleProofC = await ethers.getContractFactory("MerkleTreeProof");
-        const subTreeMerkleProof = await subTreeMerkleProofC.deploy();
-        deployedProtocolContracts[NETWORK_IDS.CUSTOM]["MerkleTreeProof"] = {
-            address: await subTreeMerkleProof.getAddress(),
-            bytecode: subTreeMerkleProofC.bytecode,
-            abi: subTreeMerkleProofC.interface.fragments.map((f: any) => f),
-        };
-
-        const keccakTreeEntryC = await ethers.getContractFactory("KeccakTreeEntry");
-        const keccakTreeEntryContract = await keccakTreeEntryC.deploy();
-        deployedProtocolContracts[NETWORK_IDS.CUSTOM]["KeccakTreeEntry"] = {
-            address: await keccakTreeEntryContract.getAddress(),
-            bytecode: keccakTreeEntryC.bytecode,
-            abi: keccakTreeEntryC.interface.fragments.map((f: any) => f),
-        };
-
-        const merkleTree = await ethers.getContractFactory("EmpheralDualMerkleTreeKeccak");
-        const merkleTreeContract = await merkleTree.deploy(signers[0], 24);
-        const merkleTreeContractAddress = await merkleTreeContract.getAddress();
-
-        const chainedProofC = await ethers.getContractFactory("ChainedProofV2");
-        const chainedProofContract = await chainedProofC.deploy(
-            deployedProtocolContracts[NETWORK_IDS.CUSTOM]["opening_proof"].address,
-            deployedProtocolContracts[NETWORK_IDS.CUSTOM]["opening_proof"].address,
-        );
-        deployedProtocolContracts[NETWORK_IDS.CUSTOM]["ChainedProofV2"] = {
-            address: await chainedProofContract.getAddress(),
-            bytecode: chainedProofC.bytecode,
-            abi: chainedProofC.interface.fragments.map((f: any) => f),
-        };
-
-        // ---- Data stream ----
-        const persistence: IDataStreamPersistence = new DataStreamFilePersistence(
-            "./test_data/" + Date.now().toString(),
-            createKeccakMerkelTree,
-        );
-        data_stream = new EVMDataStreamDualMerkleNonZK(
-            "test", persistence, merkleTreeContractAddress, signers[0], 10, 20, 10,
-        );
-        await data_stream.initialize();
-
-        // ---- N processors, each with its own keys + endpoint ----
-        processors = [];
-        endpoints = [];
-        for (let i = 0; i < N; i++) {
-            const secrets = { signing: "0x" + crypto.randomBytes(32).toString("hex"), he: "0x" + crypto.randomBytes(32).toString("hex") };
-            const processor = new Processor(
-                secrets.signing,
-                secrets.he,
-                deployedProtocolContracts[NETWORK_IDS.CUSTOM]["ChainedProofV2"].address,
-                deployedProtocolContracts[NETWORK_IDS.CUSTOM]["opening_proof"].address,
-                signers[0],
-            );
-            await processor.initialize();
-            processors.push(processor);
-            const keys = await processor.get_public_keys();
-
-            endpoints.push({
-                url: "http://proc.local/" + i, // distinct so the shim can route
-                is_tor: false,
-                public_verification_key: keys.signing_public_key.map(BigInt) as [bigint, bigint],
-                public_he_encryption_key: keys.he_public_key.map(BigInt) as [bigint, bigint],
-                server_address: ("0x" + i.toString().padStart(40, "0")) as any,
-            });
-        }
-
-        revealOnlyTemplate = createRevealOnlyCollection(NETWORK_IDS.CUSTOM);
-
-        // ---- In-process shim for the processor endpoints (no HTTP server in tests) ----
-        originalPost = axios.post;
-        (axios as any).post = async (url: string, body: any) => {
-            const sealIdx = endpoints.findIndex((e) => url === e.url + PROTOCOL_PROCESSOR_PATHS.REQUEST_SEAL);
-            if (sealIdx !== -1) {
-                sealPostCount++;
-                const data = await processors[sealIdx].process_seal_request(body as SingleSealRequest);
-                return { status: 200, data } as any;
-            }
-            const unsealIdx = endpoints.findIndex((e) => url === e.url + PROTOCOL_PROCESSOR_PATHS.REQUEST_UNSEAL);
-            if (unsealIdx !== -1) {
-                const data = await processors[unsealIdx].process_unseal_request(body as SingleUnsealRequest);
-                return { status: 200, data } as any;
-            }
-            throw new Error("Unexpected POST in test: " + url);
-        };
-    });
-
-    after(() => {
-        if (originalPost) (axios as any).post = originalPost;
-    });
-
-    function makeClient(): NihiliumSealingClient {
-        return new NihiliumSealingClient(
-            endpoints, [data_stream], revealOnlyTemplate.template, K, undefined, undefined, M,
-        );
+    function makeClient(access: number | { subsets: number[][] } = K, opts: any = {}): NihiliumSealingClient {
+        const client = new NihiliumSealingClient(endpoints, [env.data_stream], revealOnly(), access, { chainId: env.chainId, ...opts });
+        client.set_state_store(new InMemorySealingStateStore());
+        return client;
+    }
+    // DefaultUnsealingClient is the reveal-only scenario subclass; it behaves like the base client.
+    function makeUnsealingClient(s: NihiliumSeal, store: any = new InMemoryUnsealingStateStore(), eps = endpoints, opts: any = {}): NihiliumUnsealingClient {
+        return new DefaultUnsealingClient(s, eps, [env.data_stream], { store, ...opts });
     }
 
-    it("seals across N processors and produces one C(N,K) fdt_seal", async () => {
-        const metadata_root = cryptoTools.generateRandom248BitNumber();
+    before(async () => {
+        env = await setupSealEnvironment();
+        await deploy("TestVerifyAlwaysTrue");
+        const made = await Promise.all(Array.from({ length: N }, (_, i) => env.newProcessor(env.signers[i + 1], "http://proc.local/" + i)));
+        processors = made.map((m) => m.processor);
+        endpoints = made.map((m) => m.endpoint);
+        restore = routeTo(Object.fromEntries(made.map((m) => [m.endpoint.url, m.processor])), calls);
+        // Omits the data-stream mapping: the reveal-only template has one data stream input, which is
+        // mapped to the client's data stream. The unseal tests below show that it works.
+        sharedSeal = await makeClient().start_sealing(metadataRoot());
+    });
 
+    after(() => restore && restore());
+
+    it("seals across N processors: one package each, one ciphertext, progress for every step", async () => {
         const client = makeClient();
-        client.set_state_store(new InMemorySealingStateStore());
+        const events: SealProgressEvent[] = [];
+        client.on((e) => events.push(e));
+        const before = calls.seal;
 
-        // Pass a bigint template input (field elements are bigints, e.g. email_address_hash) to exercise
-        // the state/storage-key serialization path — this used to throw "Do not know how to serialize a BigInt".
-        const seal = await client.start_sealing(
-            metadata_root,
-            { debug_bigint_input: 987654321987654321987654321n },
-            { datastream: data_stream.getAddress() },
-        );
+        // A bigint template input must survive the state and storage-key serialisation.
+        const seal = await client.start_sealing(metadataRoot(), { debug_bigint_input: 987654321987654321987654321n },
+            { datastream: env.data_stream.getAddress() });
 
         expect(client.is_done()).to.equal(true);
         expect(client.get_status()).to.equal(NihiliumSealingStatus.Sealed);
+        expect(calls.seal - before).to.equal(N);
         expect(seal.packages.length).to.equal(N);
-        for (const pkg of seal.packages) {
-            expect(pkg.private_package.constructed_public_key.length).to.equal(2);
-        }
-        expect(seal.fdt_seal.threshold).to.equal(K);
-        expect(seal.fdt_seal.m).to.equal(M);
-        expect(Object.keys(seal.fdt_seal.combinations).length).to.equal(binomial(N, K));
+        expect(seal.access.subsets).to.deep.equal([[0, 1], [0, 2], [1, 2]]);
+        expect(client.get_access_structure()).to.deep.equal(seal.access);
+        seal.packages.forEach((pkg, i) => {
+            expect(pkg.public_package.processor_id).to.equal(endpoints[i].server_address);
+            expect(pkg.public_package.processor_url).to.equal(endpoints[i].url);
+            expect(pkg.private_package.unseal_condition_root).to.equal(seal.shared_unseal_condition_root);
+        });
+        // every package commits to the same conditions and metadata, yet shows a different reveal value
+        expect(new Set(seal.packages.map((p) => p.public_package.reveal_value)).size).to.equal(N);
+        // the ciphertext carries the access structure it was encrypted under
+        expect(Array.from(sealCrypto.sealAccessStructure(ethers.getBytes(seal.ciphertext)))).to.deep.equal([2, 0, 1, 2, 0, 2, 2, 1, 2]);
 
-        // Sealing now yields a vault keypair: the public half is published on the seal and the private
-        // half is what the threshold protects (the unseal round-trip below proves they match).
-        expect(seal.vault_public_key).to.not.equal(undefined);
-        expect(client.get_vault_public_key()).to.deep.equal(seal.vault_public_key);
+        // The vault: only the public key survives sealing.
+        expect(seal.vault_public_key).to.be.a("string");
+        expect(ethers.getBytes(seal.vault_public_key!)).to.have.length(1701);
+        expect(client.get_vault_public_key()).to.equal(seal.vault_public_key);
+        expect(client.save_sealing_state().secret).to.equal(undefined);
+
+        // Progress: request, check and done for each processor, then the encryption and the assembly.
+        const stages = events.map((e) => e.stage);
+        expect(stages.filter((s) => s === SealProgressStage.RequestingCommitment)).to.have.length(N);
+        expect(stages.filter((s) => s === SealProgressStage.CheckingPackage)).to.have.length(N);
+        expect(stages.filter((s) => s === SealProgressStage.ShareSealed)).to.have.length(N);
+        expect(stages.slice(-3)).to.deep.equal([SealProgressStage.Encrypting, SealProgressStage.Assembling, SealProgressStage.Sealed]);
+        expect(events.find((e) => e.stage === SealProgressStage.Encrypting)!.subsets).to.equal(3);
+        const last = events[events.length - 1];
+        expect(last.completed).to.equal(last.total);
+        expect(last.total).to.equal(2 * N + 2);
     });
 
-    it("resumes after a crash during proving without re-charging the processor", async () => {
-        const metadata_root = cryptoTools.generateRandom248BitNumber();
-        const store = new InMemorySealingStateStore(); // shared across both client instances
-        const mapping = { datastream: data_stream.getAddress() };
+    it("resumes after a crash right after the paid call without paying that processor again", async () => {
+        const root = metadataRoot();
+        const store = new RecordingStore<SerializedSealingState>();
+        const before = calls.seal;
 
-        const countBefore = sealPostCount;
-
-        // Patch the ZK-proof step to throw exactly once, simulating a crash after the paid POST.
+        // Fail the local check of the first response exactly once: the processor has been paid.
         const realProcess = ClientSingleShareSealingProcess.prototype.process_seal_response;
         let thrown = false;
         (ClientSingleShareSealingProcess.prototype as any).process_seal_response = async function (resp: any) {
             if (!thrown) {
                 thrown = true;
-                throw new Error("simulated proof crash");
+                throw new Error("simulated crash");
             }
             return realProcess.call(this, resp);
         };
 
         try {
             const clientA = makeClient();
-            clientA.set_state_store(store);
-            await expect(clientA.start_sealing(metadata_root, {}, mapping)).to.be.rejectedWith("simulated proof crash");
+            clientA.set_state_store(store as any);
+            await expect(clientA.start_sealing(root)).to.be.rejectedWith("simulated crash");
             expect(clientA.get_status()).to.equal(NihiliumSealingStatus.Failed);
 
-            // The first processor was paid and its response persisted, awaiting the proof.
-            const storageKey = `nihilium_sealing_${hashRequestBody({
-                metadata_root: metadata_root.toString(),
-                threshold: K,
-                search_width: M,
-                template_inputs: {},
-                data_stream_mapping: mapping,
-                processors: endpoints.map((e) => e.server_address),
-            })}`;
-            const saved = store.load(storageKey);
-            expect(saved!.per_processor[0].phase).to.equal(ProcessorSealPhase.Responded);
-            expect(saved!.per_processor[0].raw_response).to.not.equal(undefined);
+            const saved = store.only();
+            expect(saved.per_processor[0].phase).to.equal(ProcessorSealPhase.Responded);
+            expect(saved.per_processor[0].raw_response).to.not.equal(undefined);
+            expect(saved.per_processor[1].phase).to.equal(ProcessorSealPhase.Pending);
+            expect(saved.secret).to.be.a("string"); // the vault seed is kept until the seal exists
 
             // Resume with a fresh client sharing the same store.
-            const postsAfterCrash = sealPostCount;
+            const afterCrash = calls.seal;
             const clientB = makeClient();
-            clientB.set_state_store(store);
-            const seal = await clientB.start_sealing(metadata_root, {}, mapping);
+            clientB.set_state_store(store as any);
+            const seal = await clientB.start_sealing(root);
 
             expect(clientB.is_done()).to.equal(true);
             expect(seal.packages.length).to.equal(N);
-            // The resume must seal the SAME vault key it started with — a regenerated one would leave
-            // the published public key pointing at a key nobody can recover.
-            expect(seal.vault_public_key).to.deep.equal(saved!.vault_public_key);
-            // The already-responded processor is NOT re-POSTed: total POSTs == N (1 pre-crash + N-1 on resume).
-            expect(sealPostCount - countBefore).to.equal(N);
-            // and the resume itself only POSTed the N-1 not-yet-responded processors.
-            expect(sealPostCount - postsAfterCrash).to.equal(N - 1);
+            // The resume seals the SAME vault seed it started with: a new one would leave the published
+            // public key pointing at a seed nobody can recover.
+            expect(seal.vault_public_key).to.equal(saved.vault_public_key);
+            expect(seal.vault_public_key).to.equal(vaultPublicKeyFor(saved.secret!));
+            // The package the first processor was paid for is the one in the seal.
+            expect(seal.packages[0].private_package.package.body).to.equal(saved.per_processor[0].raw_response!.body);
+            expect(calls.seal - before).to.equal(N);          // one paid call per processor in total
+            expect(calls.seal - afterCrash).to.equal(N - 1);  // the resume skipped the one already paid
+            expect(store.only().secret).to.equal(undefined);  // and the seed is gone once sealed
+
+            // A third run returns the finished seal without any call.
+            const clientC = makeClient();
+            clientC.set_state_store(store as any);
+            expect(await clientC.start_sealing(root)).to.deep.equal(seal);
+            expect(calls.seal - before).to.equal(N);
         } finally {
             (ClientSingleShareSealingProcess.prototype as any).process_seal_response = realProcess;
         }
     });
 
-    // ---- Unseal tests: seal once, reuse across them ----
-    // Uses DefaultUnsealingClient (the reveal-only scenario subclass) so the round-trip + crash-resume
-    // tests exercise the inheritance refactor end-to-end; it is behaviorally the base client.
-    function makeUnsealingClient(seal: NihiliumSeal): NihiliumUnsealingClient {
-        return new DefaultUnsealingClient(seal, endpoints, [data_stream], {
-            collection: revealOnlyTemplate.collection,
-        });
-    }
-
-    before(async () => {
-        const metadata_root = cryptoTools.generateRandom248BitNumber();
-        const sealingClient = makeClient();
-        sealingClient.set_state_store(new InMemorySealingStateStore());
-        // Omit the data-stream mapping to exercise auto-derivation (the reveal-only template has a
-        // single datastream input); the unseal round-trip below verifies it end-to-end.
-        sharedSeal = await sealingClient.start_sealing(metadata_root);
-        // The vault private key is never handed back, so the expectation is derived from the published
-        // public key: whatever the unseal recovers must be the scalar behind it.
-        sharedVaultPublicKey = sealingClient.get_vault_public_key();
-    });
-
-    it("recovers the vault key via NihiliumUnsealingClient (K-of-N threshold, fdt_seal)", async () => {
+    it("recovers the vault seed through any qualifying subset", async () => {
         const client = makeUnsealingClient(sharedSeal);
-        client.set_state_store(new InMemoryUnsealingStateStore());
-
         const recovered = await client.start_unsealing([0, 1]);
 
-        // The recovered scalar is the vault private key: it must be the discrete log of the public key
-        // the seal published, which is what makes blobs encrypted to that key decryptable.
-        expect(vaultPublicKeyFor(recovered)).to.deep.equal(sharedVaultPublicKey);
-        expect(sharedSeal.vault_public_key).to.deep.equal(sharedVaultPublicKey);
+        expect(vaultPublicKeyFor(recovered)).to.equal(sharedSeal.vault_public_key);
         expect(client.is_done()).to.equal(true);
         expect(client.get_status()).to.equal(NihiliumUnsealingStatus.Unsealed);
-        expect(client.get_vault_private_key()).to.equal(recovered);
+        expect(client.get_vault_seed()).to.equal(recovered);
+        expect(client.get_access_structure()).to.deep.equal(sharedSeal.access.subsets);
+        // the released one-time keys are not kept once the seed is recovered
+        expect(client.save_unsealing_state().per_processor.every((r) => r.released_keys === undefined)).to.equal(true);
+
+        expect(await makeUnsealingClient(sharedSeal).start_unsealing([2, 1])).to.equal(recovered);
+        // more processors than needed is fine: the first covered subset opens the seal
+        expect(await makeUnsealingClient(sharedSeal).start_unsealing([0, 1, 2])).to.equal(recovered);
     });
 
     it("decrypts data encrypted to the vault public key with no unseal at encryption time", async () => {
-        // The property the vault design exists for: anyone holding the seal can add data to the vault.
+        // The property the vault exists for: anyone holding the seal can add data to the vault.
         const blob = await encryptForVault(sharedSeal.vault_public_key!, "added long after sealing");
-
         const client = makeUnsealingClient(sharedSeal);
-        client.set_state_store(new InMemoryUnsealingStateStore());
-        await client.start_unsealing([0, 1]);
-
+        await client.start_unsealing([0, 2]);
         expect(await client.decrypt_vault_blob_to_string(blob)).to.equal("added long after sealing");
+        expect(() => makeUnsealingClient(sharedSeal).get_vault_seed()).to.throw(/not recovered/);
     });
 
-    it("resumes an unseal after a crash during proving", async () => {
-        const store = new InMemoryUnsealingStateStore(); // shared across both client instances
+    it("resumes an unseal after a crash between two processors", async () => {
+        const store = new RecordingStore<SerializedUnsealingState>();
+        const before = calls.unseal;
 
-        // Fail the second processor's unseal proof exactly once (crash after the first is recovered).
-        // Proof production now lives on UnsealPathProducer.produce (one producer per start_unsealing,
-        // called once per processor), so inject the crash there.
+        // Fail the second processor's path production exactly once.
         const realProduce = UnsealPathProducer.prototype.produce;
         let produceCalls = 0;
         (UnsealPathProducer.prototype as any).produce = async function (...args: any[]) {
             produceCalls++;
             if (produceCalls === 2) {
-                throw new Error("simulated unseal proof crash");
+                throw new Error("simulated unseal crash");
             }
             return (realProduce as any).apply(this, args);
         };
 
         try {
-            const clientA = makeUnsealingClient(sharedSeal);
-            clientA.set_state_store(store);
-            await expect(clientA.start_unsealing([0, 1])).to.be.rejectedWith("simulated unseal proof crash");
+            const clientA = makeUnsealingClient(sharedSeal, store);
+            await expect(clientA.start_unsealing([0, 1])).to.be.rejectedWith("simulated unseal crash");
             expect(clientA.get_status()).to.equal(NihiliumUnsealingStatus.Failed);
 
-            const storageKey = `nihilium_unsealing_${hashRequestBody({
-                reveal_values: sharedSeal.packages.map((p) => p.public_package.reveal_value),
-                processor_indices: [0, 1],
-                threshold: K,
-            })}`;
-            const saved = store.load(storageKey);
-            expect(saved!.per_processor[0].phase).to.equal(ProcessorUnsealPhase.Unsealed);
-            expect(saved!.per_processor[1].phase).to.equal(ProcessorUnsealPhase.Pending);
+            const saved = store.only();
+            expect(saved.per_processor[0].phase).to.equal(ProcessorUnsealPhase.Unsealed);
+            expect(ethers.getBytes(saved.per_processor[0].released_keys!)).to.have.length(130);
+            expect(saved.per_processor[1].phase).to.equal(ProcessorUnsealPhase.Pending);
+            expect(calls.unseal - before).to.equal(1);
 
-            // Resume with a fresh client sharing the store; the second processor now succeeds.
-            const clientB = makeUnsealingClient(sharedSeal);
-            clientB.set_state_store(store);
+            // Resume with a fresh client sharing the store: only the second processor is asked.
+            const clientB = makeUnsealingClient(sharedSeal, store);
             const recovered = await clientB.start_unsealing([0, 1]);
-
             expect(clientB.is_done()).to.equal(true);
-            expect(vaultPublicKeyFor(recovered)).to.deep.equal(sharedVaultPublicKey);
+            expect(vaultPublicKeyFor(recovered)).to.equal(sharedSeal.vault_public_key);
+            expect(calls.unseal - before).to.equal(2);
         } finally {
             (UnsealPathProducer.prototype as any).produce = realProduce;
         }
     });
 
-    it("rejects a subset whose size is not the threshold", async () => {
-        // Validation happens before any proving, so a minimal fake seal suffices.
-        const fakeSeal = {
-            packages: new Array(N).fill({}),
-            fdt_seal: { threshold: K, m: M, combinations: {} },
-        } as unknown as NihiliumSeal;
-        const client = new NihiliumUnsealingClient(fakeSeal, endpoints, [data_stream]);
-        client.set_state_store(new InMemoryUnsealingStateStore());
-        await expect(client.start_unsealing([0])).to.be.rejectedWith(/threshold/);
+    it("keeps the evidence when a processor releases wrong keys, and another subset still opens the seal", async () => {
+        // Processor 1 is replaced by one whose key service answers every release with other key material.
+        class WrongKeys implements KeyBackend {
+            inner: KeyBackend;
+            constructor(inner: KeyBackend) { this.inner = inner; }
+            verifyingKey() { return this.inner.verifyingKey(); }
+            createPackage(c: bigint, id: string, commitments: string) { return this.inner.createPackage(c, id, commitments); }
+            async release(request: UnsealRequest, requestHash: string) {
+                const keys = new Uint8Array(130);
+                keys.set(ethers.randomBytes(129), 1);
+                const packageHash = new sealCrypto.PackageFields(ethers.getBytes(request.body)).hash;
+                const reply = sealCrypto.encryptReply(ethers.getBytes(request.reply_key), packageHash, ethers.getBytes(requestHash), keys);
+                return { reply: ethers.hexlify(reply), keys_hash: ethers.hexlify(sealCrypto.keysHash(keys)) };
+            }
+        }
+        const cheat = await env.newProcessor(env.signers[7], "http://proc.local/cheat", new WrongKeys(new LocalKeyBackend(randomWord(), randomWord())));
+        const mixed = [endpoints[0], cheat.endpoint, endpoints[2]];
+        const restoreMixed = routeTo({ [endpoints[0].url]: processors[0], [cheat.endpoint.url]: cheat.processor, [endpoints[2].url]: processors[2] });
+        try {
+            const sealing = new NihiliumSealingClient(mixed, [env.data_stream], revealOnly(), K, { chainId: env.chainId });
+            sealing.set_state_store(new InMemorySealingStateStore());
+            const seal = await sealing.start_sealing(metadataRoot());
+
+            const client = makeUnsealingClient(seal, new InMemoryUnsealingStateStore(), mixed);
+            await expect(client.start_unsealing([0, 1])).to.be.rejectedWith(WrongReleaseError);
+            expect(client.get_status()).to.equal(NihiliumUnsealingStatus.Failed);
+            const wrong = client.get_wrong_releases();
+            expect(wrong).to.have.length(1);
+            expect(wrong[0].processor_index).to.equal(1);
+            expect(wrong[0].evidence.processor_id).to.equal(env.signers[7].address);
+            expect(wrong[0].evidence.package_body).to.equal(seal.packages[1].private_package.package.body);
+            expect(client.save_unsealing_state().per_processor[1].phase).to.equal(ProcessorUnsealPhase.Failed);
+
+            // The honest pair still opens the seal.
+            const recovered = await makeUnsealingClient(seal, new InMemoryUnsealingStateStore(), mixed).start_unsealing([0, 2]);
+            expect(vaultPublicKeyFor(recovered)).to.equal(seal.vault_public_key);
+        } finally {
+            restoreMixed();
+            restore = routeTo(Object.fromEntries(endpoints.map((e, i) => [e.url, processors[i]])), calls);
+        }
+    });
+
+    it("seals with different conditions per processor: {0} alone under a longer path, or {1,2} together", async () => {
+        // Processor 0 gets a path with one more step than the others.
+        const proofLibrary = new TestProofLibrary();
+        const moduleLibrary = new TestModuleLibrary();
+        const strict = new UnsealConditionCollection("Strict", "Test", proofLibrary, moduleLibrary, () => {});
+        const opening = strict.add_node(new DefaultAnchoredOpeningProofModule(proofLibrary));
+        strict.add_node(new TestStepModule(proofLibrary));
+        strict.add_data_stream("datastream", opening, "dual_merkle_root");
+        const strictTemplate = strict.createTemplate(toAddressMap(NETWORK_IDS.CUSTOM));
+
+        const sealing = makeClient({ subsets: [[0], [1, 2]] }, { perProcessorTemplates: [strictTemplate] });
+        const seal = await sealing.start_sealing(metadataRoot());
+        const roots = seal.packages.map((p) => p.private_package.unseal_condition_root);
+        expect(roots[0]).to.not.equal(roots[1]);
+        expect(roots[1]).to.equal(roots[2]);
+        // no single set of conditions describes this seal
+        expect(seal.shared_unseal_condition_root).to.equal(undefined);
+        expect(seal.shared_unseal_template).to.equal(undefined);
+        const steps = (i: number) => seal.packages[i].private_package.unseal_template!.unseal_proof_actions[0]
+            .filter((a) => a.action === "prepare_next_proof").length;
+        expect(steps(0)).to.equal(steps(1) + 1);
+
+        const libs = { proofLibrary, moduleLibrary };
+        TestStepModule.produced = 0;
+        const viaStrict = await makeUnsealingClient(seal, new InMemoryUnsealingStateStore(), endpoints, libs).start_unsealing([0]);
+        expect(TestStepModule.produced).to.equal(1);
+        const viaPair = await makeUnsealingClient(seal, new InMemoryUnsealingStateStore(), endpoints, libs).start_unsealing([1, 2]);
+        expect(TestStepModule.produced).to.equal(1); // the pair's path does not have the extra step
+        expect(viaStrict).to.equal(viaPair);
+        expect(vaultPublicKeyFor(viaPair)).to.equal(seal.vault_public_key);
+
+        // Processor 0 does not accept the shorter path of the others for its package: that path is
+        // not under the root its package commits to.
+        const shortcut = JSON.parse(JSON.stringify(seal)) as NihiliumSeal;
+        shortcut.packages[0].private_package.unseal_template = seal.packages[1].private_package.unseal_template;
+        await expect(makeUnsealingClient(shortcut, new InMemoryUnsealingStateStore(), endpoints, libs).start_unsealing([0]))
+            .to.be.rejectedWith(/not under the committed unseal root/);
+    });
+
+    it("refuses persisted state of another format version", async () => {
+        const root = metadataRoot();
+        const store = new RecordingStore<SerializedSealingState>();
+        const client = makeClient();
+        client.set_state_store(store as any);
+        await client.start_sealing(root);
+        const [key] = [...store.states.keys()];
+        store.save(key, { ...store.only(), version: 1 });
+        const again = makeClient();
+        again.set_state_store(store as any);
+        await expect(again.start_sealing(root)).to.be.rejectedWith(/version 1/);
     });
 });
 
-// Lightweight, ZK-free unit tests of the producer's shared/per-processor routing, produce-once caching,
-// caller-preselected proofs, and the safety guard. Uses stub modules + a fake compiled template so it
-// needs no contracts or real proving.
+// Lightweight unit tests of the producer's shared/per-processor routing, produce-once caching,
+// caller-preselected proofs, and the safety guard. Uses stub modules and a fake compiled template,
+// so it needs no contracts.
 describe("UnsealPathProducer shared/per-processor routing", () => {
     function stubModule(opts: {
         unique: boolean;
@@ -386,7 +395,7 @@ describe("UnsealPathProducer shared/per-processor routing", () => {
         } as unknown as UnsealConditionModule;
     }
 
-    // Path [opening (unique), email (shared)] — mirrors the real graph's per-processor-then-shared shape.
+    // Path [opening (unique), email (shared)]: the real graph's per-processor-then-shared shape.
     function makeProducer(moduleFor: (name: string) => UnsealConditionModule): UnsealPathProducer {
         const template = {
             isCompiled: () => true,
@@ -454,7 +463,7 @@ describe("UnsealPathProducer shared/per-processor routing", () => {
         const callMemo: { [id: string]: ModuleProof } = { email: provided };
         const { proofs } = await producer.produce(0, ctx(), {}, callMemo);
 
-        expect(sharedCalls).to.equal(0);          // email never produced — the preselected proof was used
+        expect(sharedCalls).to.equal(0);          // email never produced: the preselected proof was used
         expect(proofs).to.deep.equal(["u1", "provided"]);
     });
 
@@ -480,6 +489,3 @@ describe("hashRequestBody bigint-safety", () => {
         expect(hash).to.equal(hashRequestBody(withStrings));
     });
 });
-
-// The ZKEmail scenario moved to @nihilium/client-sdk; its wiring tests live alongside it there
-// (packages/client-sdk/test/zkemail_unsealing_client.test.ts).

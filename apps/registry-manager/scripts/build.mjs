@@ -1,17 +1,16 @@
 // Build script for the registry-manager CLI.
 //
 // esbuild bundles src/index.ts and its entire dependency graph — including the
-// workspace packages @nihilium/registry, @nihilium/core and @nihilium/zkp-circuits —
-// into a single self-contained dist/cli.js. That inlining is what makes the
-// published package installable/runnable with plain `npx nihilium-registry`:
+// workspace package @nihilium-pq/registry — into a single self-contained dist/cli.js. That inlining is what makes the
+// published package installable/runnable with plain `npx @nihilium-pq/registry-manager`:
 // the tarball has zero runtime dependencies to resolve, so none of the
-// unpublished `@nihilium/*` workspace links ever need to exist on the consumer.
+// unpublished `@nihilium-pq/*` workspace links ever need to exist on the consumer.
 //
 // The entry file already carries a `#!/usr/bin/env node` shebang, which esbuild
 // preserves at the top of the output, so no banner is added here.
 
 import { build } from "esbuild";
-import { chmodSync, copyFileSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,12 +33,9 @@ await build({
   logLevel: "info",
 });
 
-// @nihilium/crypto-rs's node glue loads its wasm from `${__dirname}/nihilium_crypto_bg.wasm`,
-// and inside the bundle __dirname is dist/: ship the binary beside cli.js (dist/ is in `files`).
-copyFileSync(
-  resolve(root, "../../packages/crypto-rs/pkg-node/nihilium_crypto_bg.wasm"),
-  resolve(dirname(outfile), "nihilium_crypto_bg.wasm"),
-);
+// The CLI used to ship @nihilium-pq/crypto-rs's wasm beside cli.js. Nothing loads it any more:
+// drop a copy left by an earlier build so it is not published (dist/ is in `files`).
+rmSync(resolve(dirname(outfile), "nihilium_crypto_bg.wasm"), { force: true });
 
 // Make the bundle directly executable so the `bin` entry works without a wrapper.
 chmodSync(outfile, 0o755);

@@ -9,7 +9,7 @@ export default defineConfig({
     lib: {
       // Two ESM entries: the main browser bundle and the flat `types` barrel. The barrel
       // must be emitted as ESM here (not just the CJS tsc output) so client-sdk's browser
-      // build can bundle @nihilium/core/types without dragging CJS `require`/`exports` in.
+      // build can bundle @nihilium-pq/core/types without dragging CJS `require`/`exports` in.
       entry: {
         'index.browser': resolve(__dirname, 'src/index.browser.ts'),
         'types': resolve(__dirname, 'src/types/public.ts'),
@@ -30,7 +30,7 @@ export default defineConfig({
         'worker_threads', 'stream/promises',
         // Left to the final bundle (client-sdk): the arkworks multi-thread glue spawns a worker via
         // new URL(..., import.meta.url), which cannot be re-bundled once bundled here.
-        /^@nihilium\/groth16-ark(\/|$)/,
+        /^@nihilium-pq\/groth16-ark(\/|$)/,
       ],
       output: {
         globals: {

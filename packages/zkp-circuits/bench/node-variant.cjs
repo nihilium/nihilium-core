@@ -13,7 +13,7 @@ const WARMUP = 2;
 
 async function setup(wasmBytes, keyBytes) {
     if (variant !== "ark-wasm-st") throw new Error("unknown variant " + variant);
-    const { ArkProver } = require("@nihilium/groth16-ark/node");
+    const { ArkProver } = require("@nihilium-pq/groth16-ark/node");
     const builder = require(path.join(dir, `${circuit}_js`, "witness_calculator.js"));
     const t = performance.now();
     const prover = new ArkProver(keyBytes);

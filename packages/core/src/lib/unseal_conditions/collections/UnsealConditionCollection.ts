@@ -5,7 +5,7 @@ import { ACTION_STATIC_INPUT_FROM_USER, ProvingState } from "../ChainedProof";
 import { UnsealConditionTemplate } from "./UnsealConditionTemplate";
 
 import { sha256 } from "@noble/hashes/sha2";
-import { cryptoTools } from "@nihilium/zkp-circuits";
+import { cryptoTools } from "@nihilium-pq/zkp-circuits";
 
 //A fork is always a module proof that returns false
 

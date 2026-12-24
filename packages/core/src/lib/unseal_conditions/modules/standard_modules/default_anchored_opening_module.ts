@@ -13,7 +13,6 @@ import { hexToBytes } from "@noble/hashes/utils";
 import { IOMap, ModuleEdge, ModuleEdgeInput, ModuleNode, ModuleProof, ProofProductionContext, UnsealConditionModule } from "../types";
 import { UnsealConditionProof } from "../../proofs/types";
 import { ProofLibraryType } from "../../proofs";
-import { cryptoTools } from "@nihilium/zkp-circuits";
 
 
 
@@ -41,20 +40,15 @@ export class DefaultAnchoredOpeningProofModule extends UnsealConditionModule {
             "Opening Module", proofLibrary);
             this.description = `
                 This module is the starting module for all further unseal conditions.
-                It validates the opening proof and sets the metadata, timestamp and merkle roots.
+                It opens the commitments of the seal package and sets the metadata, timestamp and merkle roots.
                 It validates two trees: the top level value tree anchored on chain, and the dual
                 accumulator tree which records successive value-tree roots as leaves.
             `;
-        this.inputs = {
-            metadata_root_hash: {
-                type_order: ["String"],
-                user_input: true,
-                description: "The hash of a merkle root of a tree that can attach metadata to the unseal conditions",
-                required: true
-            },
-        }
+        // No inputs. The metadata root is bound by the package's own commitment, which the opening
+        // step checks, so it is not repeated as a static input of the path.
+        this.inputs = {};
 
-        this.opening_proof = proofLibrary.getProof("opening_proof");
+        this.opening_proof = proofLibrary.getProof("OpeningVerifier");
         this.top_level_merkle_tree_proof = proofLibrary.getProof("TopLevelMerkleProof");
         this.sub_tree_merkle_tree_proof = proofLibrary.getProof("MerkleTreeProof");
         this.keccack_tree_hash_proof = proofLibrary.getProof("KeccakTreeEntry");
@@ -66,7 +60,6 @@ export class DefaultAnchoredOpeningProofModule extends UnsealConditionModule {
         var top_level_merkle_tree_proof_id = this.addProof(this.top_level_merkle_tree_proof);
         var dual_tree_proof_id = this.addProof(this.dual_tree_proof);
 
-        this.addSignalEdge(undefined, opening_proof_id, ["metadata_root_hash", "metadata_root_hash"], ModuleEdgeInput.user_input);
         this.addSignalEdge(opening_proof_id, keccack_tree_hash_proof_id, ["reveal_value", "plain_value"], ModuleEdgeInput.signal_pass);
         this.addSignalEdge(keccack_tree_hash_proof_id, sub_tree_merkle_tree_proof_id, ["tree_entry", "leaf_value"], ModuleEdgeInput.signal_pass);
         this.addSignalEdge(sub_tree_merkle_tree_proof_id, top_level_merkle_tree_proof_id, ["merkle_root", "subtree_root"], ModuleEdgeInput.signal_pass);

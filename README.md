@@ -5,7 +5,7 @@ This repo is a product of almost 7 years of trial and error and thus has artifac
 - some namings are still odd due to a history of concept changes
 - some tests are not working or hold old code reference
 - not every package works outright
-- Release 2.0 moved all cryptography from BN254 / BabyJubJub to BLS12-381 / Bandersnatch (see *Cryptography* below).
+- Release 2.0 moved the proof system from BN254 to BLS12-381. The current branch replaces the sealing construction (opening proof, homomorphic encryption, combinatorial threshold) with one-time P-521 + ML-KEM-1024 keys per seal (see *Cryptography* below); seals of earlier versions cannot be opened by it.
 
 
 However, it does show the code that produces the results from the paper. 
@@ -13,8 +13,9 @@ If you want a walkthrough, contact us, we are actively looking for capable peopl
 
 
 What still needs to be done:
-- Processor and datastream registry + slashing
-- Combinational Threshold integration in the sealing phase, current implementation and tests are mostly on a single processor.
+- Deployment: the contracts on the public test networks are those of the previous protocol version (2.x). `OpeningVerifier`, the registries, the key checks and the slashing authority of this version are not deployed.
+- Key persistence for processors that hold their keys in an enclave. Until then the enclave's key routes are for development builds only.
+- A watcher in the processor service that answers slashing cases by itself (today an operator answers through `SlashingClient`).
 - Massive cleanup
 
 A demo application (password recovery) using the protocol can be found here:
@@ -22,17 +23,19 @@ https://recovery.nihilium.io
 
 # Manual relevant locations
 
-The core circuit can be found in: /packages/zkp-circuits/circom-circuits/circuits/nihilium_core.circom
-  
-The combinational threshold encryption can be found here: /packages/crypto-rs/src/dte.rs (wrapped by /packages/zkp-circuits/src/utils/dte_hard.ts)
+The seal cryptography (one-time P-521 + ML-KEM-1024 keys per seal) can be found in: /apps/tee-verifier/crates/seal-crypto (wasm wrapper: /packages/seal-crypto)
+
+The opening of a seal is checked on-chain by: /packages/core/contracts/proofs/OpeningVerifier.sol
 
 Starting point for full circle test is: /packages/core/test/full.test.ts
 
-Note to the above: there is still a lot of mentions of shamir, this was origanlly used and to be implemented in the client-sdk. As the combinational threshold encryption became integeral to the core protocol this is now moved into the privacy. Leaving the client SDK quite empty.
+Starting point for the dispute path (wrong release, forced execution, early release) is: /packages/registry/test/disputes.anvil.ts
 
 # Nihilium Core
 
-A privacy-preserving computation system built with zero-knowledge proofs. Data is encrypted using homomorphic encryption on the Bandersnatch curve, stored in on-chain Merkle trees, and unlocked only when configurable unseal conditions are satisfied — all verified via ZKP circuits written in Circom and proven with Groth16 on BLS12-381 (arkworks).
+Conditional release of secrets. A client seals a secret to a set of staked processors so that chosen groups of them (any k of n, or any structure the client lists) can release it once conditions hold that are checked on-chain: a time, a proof of identity, a reply to an email, or any chain of verifier contracts the client composes. A processor never learns what it holds or for whom, and an unseal attempt is visible on-chain before any key moves.
+
+For each seal a processor makes a fresh pair of one-time keys (P-521 and ML-KEM-1024, so the seal stays confidential if either the curve or the lattice assumption fails), binds them to the hash of the client's conditions, and signs the result. At unsealing it releases the private halves, but only after it has replayed the client's condition path against the chain. Releasing early, releasing wrong keys, and refusing are each punishable from on-chain evidence. Processors can keep their keys in an enclave that verifies the chain itself.
 
 ## Cryptography
 
@@ -40,11 +43,11 @@ A privacy-preserving computation system built with zero-knowledge proofs. Data i
 |---|---|
 | Proof system | Groth16 on **BLS12-381**, arkworks end to end (`packages/groth16-ark`): setup, keys, proving (wasm, single- and multi-threaded), verification, Solidity verifier generation. Circom is used only as the compiler. |
 | On-chain verification | EIP-2537 BLS12-381 precompiles (Prague). Every target chain must have them; `deploy_static.ts` checks before deploying. |
-| Curve | **Bandersnatch** (twisted Edwards over the BLS12-381 scalar field), prime-order subgroup only. Untrusted points are checked with a witness Q such that P = 4·Q. |
+| Curve in circuits | **Bandersnatch** (twisted Edwards over the BLS12-381 scalar field) remains only as a circuit gadget, used by the Groth16 smoke-test circuit. No key of the protocol lives on it. |
 | Hash | **Poseidon2**, HorizenLabs BLS12-381 instance (t = 3), in the `p2-sponge-v1` sponge with a domain id per use |
-| Signatures | Schnorr over Bandersnatch |
-| Encryption | Exponential ElGamal on 31-bit chunks (processor shares), ECIES with HKDF-SHA256 + AES-256-GCM (vault) |
-| Off-chain implementation | Rust (`packages/crypto-rs`), compiled to wasm for Node and browsers |
+| Sealing | One-time P-521 + ML-KEM-1024 keys per seal, hybrid-signed packages (Rust crate `nihilium-seal`, `apps/tee-verifier/crates/seal-crypto`; wasm in `packages/seal-crypto`) |
+| Registry keys | A processor is a staked Ethereum address plus the hybrid verifying key (ECDSA P-521 + ML-DSA-87) of its key service; the registry stores the key's id, `keccak256` of the encoded key (`packages/registry`). A datastream operator is its Ethereum address. No key of the protocol is on Bandersnatch |
+| Off-chain implementation | Rust (`packages/seal-crypto`, `packages/crypto-rs`), compiled to wasm for Node and browsers |
 | Parameters | One registry under `params/`; `nihilium-codegen` generates the Rust, circom, Solidity and TypeScript constants from it. `params/README.md` describes how to switch parameters repo-wide. |
 
 The ZKEmail and ZKPassport integrations use their upstream circuits, which stay on BN254.
@@ -57,7 +60,7 @@ This is an **NPM workspaces monorepo** (`privacy-accounts`), with a Cargo worksp
 
 ### Packages
 
-#### `packages/zkp-circuits` — `@nihilium/zkp-circuits`
+#### `packages/zkp-circuits` — `@nihilium-pq/zkp-circuits`
 
 Zero-knowledge proof circuits with TypeScript wrappers.
 
@@ -65,22 +68,21 @@ Zero-knowledge proof circuits with TypeScript wrappers.
 
 | Circuit | File(s) | Purpose |
 |---|---|---|
-| `opening_proof` | `nihilium_core.circom` (`NihiliumCore(31, 8)`) | Opening proof of a seal: the processor's homomorphic share, Schnorr-signed, re-encrypted to the processor's HE key; 11 public outputs |
 | `hash_tie` | `HashTie.circom` | Ties a preimage to its Poseidon2 digest (truncated to 248 bits for the ZKEmail subject) |
 
-Gadgets live in `circom-circuits/lib/` (Bandersnatch, Poseidon2 sponge, Schnorr, ElGamal, bit decomposition for the 255-bit field). `build_circuit.sh` writes the Solidity verifiers to `packages/core/contracts/proofs/`. Circuit artifacts (witness wasm, `.arkkey`, `.arkvk`, prover wasm) are pinned to IPFS for browser use (`scripts/README.md`).
+Gadgets live in `circom-circuits/lib/` (Bandersnatch, Poseidon2 sponge, bit decomposition for the 255-bit field). `build_circuit.sh` writes the Solidity verifiers to `packages/core/contracts/proofs/`. Circuit artifacts (witness wasm, `.arkkey`, `.arkvk`, prover wasm) are pinned to IPFS for browser use (`scripts/README.md`).
 
-Also exports `cryptoTools`, a typed wrapper over `@nihilium/crypto-rs`: keys, Schnorr, ElGamal, ECIES, Poseidon2 hashing (`hashTools`), DLEQ, DTE and the registry proof of possession.
+Also exports `cryptoTools`, a typed wrapper over `@nihilium-pq/crypto-rs`: Poseidon2 hashing (`hashTools`), the hash-tie digest, random field elements and byte helpers.
 
-#### `packages/crypto-rs` — `@nihilium/crypto-rs`
+#### `packages/crypto-rs` — `@nihilium-pq/crypto-rs`
 
-All off-chain cryptography in Rust, compiled to wasm (`pkg-web` with the wasm inlined so it initialises synchronously, and `pkg-node`): Poseidon2 and the sponge, Bandersnatch encoding and subgroup checks, key derivation (HKDF), Schnorr, exponential ElGamal with a baby-step giant-step discrete-log solver, ECIES, DLEQ, DTE, the registry proof of possession, and the witness inputs and reference outputs of both circuits. The `nihilium-cli` binary generates the golden vectors in `params/vectors/` and the registry proofs used by the Forge tests. `codegen/` is `nihilium-codegen`.
+The Poseidon2 / Bandersnatch cryptography in Rust, compiled to wasm (`pkg-web` with the wasm inlined so it initialises synchronously, and `pkg-node`): Poseidon2 and the sponge, Groth16 verification, the Bandersnatch point arithmetic the circuit tests use as their reference (`lib/bandersnatch.circom` is still part of the Groth16 smoke circuit), and the witness input and reference outputs of the `hash_tie` circuit. (Sealing itself is `nihilium-seal`, see `packages/seal-crypto`.) The `nihilium-cli` binary generates the golden vectors in `params/vectors/`. `codegen/` is `nihilium-codegen`.
 
-#### `packages/groth16-ark` — `@nihilium/groth16-ark`
+#### `packages/groth16-ark` — `@nihilium-pq/groth16-ark`
 
 The arkworks Groth16 toolchain on BLS12-381: circom `.r1cs` parser, `ark-setup` (deterministic development setup), `vk2sol` (Solidity verifier from our own template), `r1cs-check` (constraint satisfaction), the EIP-2537 512-byte proof codec, and the wasm prover (single-threaded, and multi-threaded on cross-origin isolated pages).
 
-#### `packages/core` — `@nihilium/core`
+#### `packages/core` — `@nihilium-pq/core`
 
 Core protocol library covering data streams, processors, and client interactions. Built with Hardhat (Solidity 0.8.27; tests on a Prague EVM for the EIP-2537 precompiles) and TypeScript.
 
@@ -92,15 +94,17 @@ Core protocol library covering data streams, processors, and client interactions
 | `ChainedProofV2` | Generic chained proof verification engine |
 | `NihiliumRecoveryRegister` | Recovery key registration |
 | `Interfaces` (`IVerifier`, `IDataStream`) | Shared interfaces for verifiers and data streams |
-| `proofs/*` | Individual proof verifiers: `opening_proof`, `hash_tie`, `MerkleTreeProof`, `TopLevelMerkleProof`, `KeccakTreeEntry`, `KeccakPreImage`, `SmallerThan`, `GreaterOrEqualThen`, `Between`, `TimeDelayProof`, `ManualChoice`, `VerifyECDSA`, `VerifyEDDSA`, `AdditionProof`, `ValueInjection`, `Poseidon2`, `TestVerifyAlwaysTrue`, `IVerifier` |
+| `proofs/*` | Individual proof verifiers: `OpeningVerifier`, `hash_tie`, `MerkleTreeProof`, `TopLevelMerkleProof`, `KeccakTreeEntry`, `KeccakPreImage`, `SmallerThan`, `GreaterOrEqualThen`, `Between`, `TimeDelayProof`, `ManualChoice`, `VerifyECDSA`, `VerifyEDDSA`, `AdditionProof`, `ValueInjection`, `Poseidon2`, `TestVerifyAlwaysTrue`, `IVerifier` |
 
 **Source modules** (in `src/lib/`):
 
 - **`data_stream/`** — `EVMDataStreamNonZK` (server-side stream management), `DataStreamClient` (HTTP client for querying proofs), `EVMDataStreamWatcher`
 - **`persistence/`** — `DataStreamFilePersistence` for file-based Merkle tree state
-- **`processor/`** — Server-side `Processor` class handling seal/unseal requests with homomorphic encryption
+- **`processor/`** — `Processor`, the operator service: signs package commitments with the staked identity, replays a request's condition path before any release, signs release receipts. Its keys live behind a `KeyBackend`: `LocalKeyBackend` (in process) or `EnclaveKeyBackend` (the key service of `apps/tee-verifier`)
+- **`seal/`** — wire types and what both ends must compute alike: EIP-712 types, the opening step's signals, the request hash, access structures, and the rule that a path proves its reveal value published
 - **`contract_wrappers/`** — `ChainedProofWrapperV2`, `EmpheralMerkleTreeWrapper`, `LocalVMExecutor` (in-memory Hardhat EVM for testing)
-- **`client/`** — `ClientSingleShareSealingProcess`, `ClientSingleShareUnsealingProcess`
+- **`client/`** — `NihiliumSealingClient` and `NihiliumUnsealingClient` (resumable, over an access structure), built on the per-processor `ClientSingleShareSealingProcess` / `ClientSingleShareUnsealingProcess`
+- **`vault/`** — encrypting to a seal's public key, decrypting with the recovered vault seed
 - **`unseal_conditions/`** — Composable unseal condition system:
   - **Proofs** (13 standard + 2 ZK): opening, Merkle, top-level tree, keccak tree entry, smaller-than, greater-or-equal, time delay, manual choice, EDDSA verify, ECDSA verify, addition, value injection, Poseidon2; plus ZK email and hash tie
   - **Modules** (17): before/after time, time delay, opening, inclusion proof, exclusion claim, adjacent data selection, hash preimage, hash tie, manual choice, value injection, verify ECDSA, verify EDDSA, ZKEmail; plus dummy stubs for ZKPassport
@@ -111,17 +115,18 @@ Core protocol library covering data streams, processors, and client interactions
 
 Supports both browser and Node.js environments. The main integration test is `packages/core/test/full.test.ts`.
 
-#### `packages/registry` — `@nihilium/registry`
+#### `packages/registry` — `@nihilium-pq/registry`
 
-On-chain registries for processors, datastreams and condition verifiers (Foundry), with a TypeScript client. Keys are registered with a Bandersnatch proof of possession bound to the chain, the registry, the sender and the key type; no secret goes on-chain. See `packages/registry/test/README.md`.
+On-chain registries for processors, datastreams and condition verifiers (Foundry), with a TypeScript client. A processor registers the hybrid verifying key (ECDSA P-521 + ML-DSA-87) of its key service: the registry stores the key's id and publishes the key in an event. A datastream operator is its Ethereum address. See `packages/registry/test/README.md`.
 
-#### `packages/client-sdk` — `@nihilium/client-sdk`
+#### `packages/client-sdk` — `@nihilium-pq/client-sdk`
 
-Browser-focused SDK wrapping `@nihilium/core`:
+Browser-focused SDK wrapping `@nihilium-pq/core`:
 
-- Re-exports the client surface of `@nihilium/core`
+- Re-exports the client surface of `@nihilium-pq/core`
 - Adds endpoint selection (`getDatastreams`, `getProcessors`, `getProcessorEndpoint`)
-- Provides high-level helpers: `getDefaultSealingProcess`, `getDefaultUnsealingProcess`, `preload_circuits`
+- Resolves a registry entry to a processor endpoint, accepting the processor's hybrid key only if it hashes to the registered key id
+- Provides high-level helpers: `NihiliumClient`, `getDefaultSealingClient`, `getDefaultUnsealingClient`, `preload_circuits`, and the ZKEmail scenario
 - Built with Vite for browser bundling
 
 ### Applications
@@ -147,31 +152,30 @@ Configured via CLI flags (`--private-key`, `--contract-address`, `--rpc-url`, `-
 
 #### `apps/processor`
 
-Express HTTP server performing seal/unseal operations via the `Processor` class.
+Express HTTP server: the operator service of a processor, around the `Processor` class. See `apps/processor/README.md`.
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/get_public_keys` | GET | Processor's signing and HE public keys |
-| `/identity` | GET | Processor identity (chained proof address, chain ID, keys) |
-| `/request_seal` | POST | Process a sealing request |
-| `/request_unseal` | POST | Process an unsealing request (10 MB body limit) |
+| `/identity` | GET | Staked identity, hybrid verifying key and its id, chain ID, pinned contracts |
+| `/request_seal` | POST | A package of one-time public keys for the request's commitments (paid when payment verification is on) |
+| `/request_unseal` | POST | Releases the package's one-time private keys if the request's condition path holds; never paid, never authorised; the request is stored before any key is released (10 MB body limit) |
 | `/status` | GET | API status check |
 | `/health` | GET | Health check |
 
-Configured via CLI flags (`--private-key-signing`, `--private-key-private-he`, `--rpc-url`, `--chain-id`, `--port`) or environment variables. Default port: **3005**.
+Configured by environment variables (`PROCESSOR_PRIVATE_KEY`, `PROCESSOR_SIGNING_SEED`, `PROCESSOR_STORAGE_KEY` or `PROCESSOR_KEY_SERVICE_URL`, `RPC_URL`, `CHAIN_ID`, `PORT`); see `apps/processor/.env.example`. Default port: **3006**.
 
 `--rpc-url` / `RPC_URL` accepts the same comma-separated endpoint list as the datastream server.
 
 #### `apps/test-ui`
 
-React 18 testing interface built with Material-UI and `@nihilium/client-sdk`. Used for demonstrating and testing the end-to-end privacy flow in the browser.
+React 18 testing interface built with Material-UI and `@nihilium-pq/client-sdk`. Used for demonstrating and testing the end-to-end privacy flow in the browser.
 
 ### Docker
 
 The `docker/` directory provides Docker Compose configurations for both services:
 
 - `Dockerfile.datastream` / `docker-compose.datastream.yml` — builds and runs the datastream server with persistent volume for stream data; env vars: `PRIVATE_KEY`, `CONTRACT_ADDRESS`, `RPC_URL` (comma-separated list supported), `CHAIN_ID`
-- `Dockerfile.processor` / `docker-compose.processor.yml` — builds and runs the processor server; env vars: `PRIVATE_KEY`, `PRIVATE_KEY_HE`, `CHAINED_PROOF_CONTRACT_ADDRESS`, `RPC_URL` (comma-separated list supported), `CHAIN_ID`, `OPENING_PROOF_ADDRESS`
+- `Dockerfile.processor` / `docker-compose.processor.yml` — builds and runs the processor server; env vars: `PROCESSOR_PRIVATE_KEY`, `PROCESSOR_SIGNING_SEED`, `PROCESSOR_STORAGE_KEY` (or `PROCESSOR_KEY_SERVICE_URL`), `RPC_URL` (comma-separated list supported), `CHAIN_ID`
 - Both services expose port **3006**, include health checks, and run as non-root users
 
 ### Multi-endpoint RPC
@@ -199,7 +203,7 @@ Implemented by `createRpcProvider` / `FailoverJsonRpcProvider` in `packages/core
 ### Prerequisites
 
 - **Node.js** 18+
-- **Rust** (stable) — for the Rust crates, the circuit toolchain (`ark-setup`, `vk2sol`, `r1cs-check`) and the registry Forge tests (`nihilium-cli`)
+- **Rust** (stable) — for the Rust crates, the circuit toolchain (`ark-setup`, `vk2sol`, `r1cs-check`) and the golden vectors (`nihilium-cli`)
 - **wasm-pack** + **nightly Rust** (`rust-src`, `wasm32-unknown-unknown`) — only to rebuild the `crypto-rs` / `groth16-ark` wasm after changing their Rust source
 - **circom** 2.x — only to recompile circuits (built artifacts are pinned to IPFS)
 - **Foundry** (`forge`, `anvil`) — for the registry contracts and tests
@@ -217,8 +221,8 @@ npm run build-lib
 
 `build-lib` needs no Rust toolchain. The Rust-generated JavaScript it depends on is committed:
 
-- `packages/groth16-ark/pkg-web`, `pkg-web-mt` and `pkg-node` are the arkworks prover glue and wasm, exactly what npm publishes. The browser SDK bundles the glue but loads the prover wasm from IPFS, so the two must come from the same build. After changing the Rust source, run `npm run build -w @nihilium/groth16-ark` (wasm-pack, nightly for the multi-threaded build), re-pin with `packages/zkp-circuits/scripts/upload_to_pinata.js`, and commit the regenerated `pkg-*` directories. `publish-lib` refuses to publish if the built wasm differs from the pinned copies.
-- `packages/crypto-rs/pkg-web` and `pkg-node` are the crypto wasm and its glue. After changing the Rust source, run `npm run build -w @nihilium/crypto-rs` and commit them. `npm run check:generated` checks that the generated constants and golden vectors match `params/`.
+- `packages/groth16-ark/pkg-web`, `pkg-web-mt` and `pkg-node` are the arkworks prover glue and wasm, exactly what npm publishes. The browser SDK bundles the glue but loads the prover wasm from IPFS, so the two must come from the same build. After changing the Rust source, run `npm run build -w @nihilium-pq/groth16-ark` (wasm-pack, nightly for the multi-threaded build), re-pin with `packages/zkp-circuits/scripts/upload_to_pinata.js`, and commit the regenerated `pkg-*` directories. `publish-lib` refuses to publish if the built wasm differs from the pinned copies.
+- `packages/crypto-rs/pkg-web` and `pkg-node` are the crypto wasm and its glue. After changing the Rust source, run `npm run build -w @nihilium-pq/crypto-rs` and commit them. `npm run check:generated` checks that the generated constants and golden vectors match `params/`.
 
 ### Running Tests
 
@@ -230,11 +234,14 @@ npm run check:generated
 # Circuits and TypeScript crypto (equivalence with the Rust reference, negative cases)
 cd packages/zkp-circuits && npx ts-mocha -p test/tsconfig.json --timeout 600000 'test/circuits/*.test.ts' test/*.test.ts
 
-# Core end to end (seal → opening proof → on-chain verify → chained proof → unseal), on Hardhat (Prague)
+# Core end to end (seal → publish reveal value → condition path through ChainedProofV2 → key release → vault seed), on Hardhat
 cd packages/core && npm test
 
-# Registry contracts and clients (needs `cargo build --release -p nihilium-crypto --bin nihilium-cli`)
+# Registry and slashing contracts, clients, and the dispute path end to end on anvil
 cd packages/registry && npm test
+
+# Seal cryptography and the enclave verifier with key release (needs anvil + forge)
+cd apps/tee-verifier && cargo test --workspace
 
 # SDK, build, guards
 cd packages/client-sdk && npm test
@@ -257,9 +264,8 @@ npm run dev -- \
 #### Processor Server
 ```bash
 cd apps/processor
+cp .env.example .env   # then set PROCESSOR_PRIVATE_KEY, PROCESSOR_SIGNING_SEED, PROCESSOR_STORAGE_KEY
 npm run dev -- \
-  --private-key-signing="YOUR_SIGNING_KEY_SECRET" \
-  --private-key-private-he="YOUR_HE_KEY_SECRET" \
   --rpc-url="https://primary.example/rpc,https://backup1.example/rpc" \
   --chain-id=31337
 ```
@@ -284,17 +290,17 @@ npm start
                                    └──────────────┘
 ```
 
-1. **Clients** use the SDK to create unseal condition templates, encrypt data via homomorphic encryption, and initiate seal/unseal flows
-2. **Datastream servers** manage encrypted data in on-chain Merkle trees and serve membership proofs over HTTP
-3. **Processors** hold HE private keys, perform homomorphic operations, verify chained proofs, and execute seal/unseal logic
-4. **ZKP circuits** (Circom, Groth16 on BLS12-381) prove encryption correctness, tree membership, and various unseal conditions without revealing plaintext
-5. **Smart contracts** verify proofs on-chain via `ChainedProofV2` and individual proof verifier contracts
+1. **Clients** use the SDK to compose unseal conditions, collect a package of one-time keys from each processor, and encrypt a vault seed to those keys so that the chosen groups of processors can release it
+2. **Datastream servers** anchor published values in on-chain Merkle trees and serve inclusion proofs over HTTP; publishing a seal's reveal value there is what starts an unseal, visibly
+3. **Processors** hold no secret of any client. At unsealing they replay the client's condition path against the chain and, if it holds, release the one-time private keys of their package, encrypted to the requester
+4. **Smart contracts** verify condition paths (`ChainedProofV2` and the verifier contracts), register processors and data streams, and take a processor's stake on evidence of a wrong release, an early release or a refusal
+5. **ZKP circuits** (Circom, Groth16 on BLS12-381) remain for conditions that need them, such as the hash tie behind the ZKEmail and ZKPassport conditions
 
 ## Key Technologies
 
-- **Circom** — circuit language for opening proofs and hash ties
-- **arkworks** — Groth16 on BLS12-381 (setup, proving, verification, verifier generation) and the Bandersnatch / Poseidon2 cryptography, compiled to wasm
-- **Bandersnatch** — elliptic curve for homomorphic encryption, signatures and ECIES (twisted Edwards over the BLS12-381 scalar field)
+- **P-521, ML-KEM-1024, ML-DSA-87** (RustCrypto) — the seal cryptography, in one Rust crate used natively by the enclave and through wasm everywhere else
+- **Circom** — circuit language for the hash tie
+- **arkworks** — Groth16 on BLS12-381 (setup, proving, verification, verifier generation) and the Poseidon2 hashing the circuits use, compiled to wasm
 - **Hardhat** — Solidity compilation, testing, and deployment
 - **ethers.js v6** — blockchain interaction
 - **Express** — HTTP servers for datastream and processor

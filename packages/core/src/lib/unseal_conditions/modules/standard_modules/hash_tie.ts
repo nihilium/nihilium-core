@@ -17,7 +17,7 @@ import { ProofLibraryType } from "../../proofs";
 import { SmallerThanProof } from "../../proofs/lib/004_smaller_than";
 import { GreaterOrEqualThenProof } from "../../proofs/lib/005_greater_or_equal";
 import { TimeDelayProof } from "../../proofs/lib/006_time_delay";
-import { circomHashTie, cryptoTools } from "@nihilium/zkp-circuits";
+import { circomHashTie, cryptoTools } from "@nihilium-pq/zkp-circuits";
 
 
 

@@ -2,7 +2,8 @@
 //!
 //! - `GET /status`: finalized head, sync state, `policy_hash`, `imageId`, own registry status;
 //! - `GET /attestation?nonce=` (and `&fresh_quote=` on any route);
-//! - whatever routes a [`KeyReleaseModule`] adds (none by default).
+//! - whatever routes a [`KeyReleaseModule`] adds: none by default, or those of
+//!   [`key_release::KeyRelease`] (`/key/identity`, `/key/package`, `/key/release`).
 //!
 //! There is deliberately **no public evaluate endpoint**: `evaluate_condition` is an
 //! in-process interface for the key-release module, which owns its own request types.
@@ -12,6 +13,7 @@
 //! image acceptable at a recent finalized head.
 
 pub mod chain;
+pub mod key_release;
 pub mod selfcheck;
 
 use std::sync::Arc;

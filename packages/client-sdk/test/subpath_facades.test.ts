@@ -6,7 +6,7 @@ import * as root from "../src/index";
 import * as zkemailBarrel from "../src/scenarios/zkemail";
 import * as zkpassportBarrel from "../src/zkpassport";
 
-// The published subpaths (`@nihilium/client-sdk/scenarios/zkemail`) are generated from subpaths.cjs,
+// The published subpaths (`@nihilium-pq/client-sdk/scenarios/zkemail`) are generated from subpaths.cjs,
 // not from the barrel itself, so a name added to a scenario without being added to the manifest would
 // silently be missing from the subpath while still working through the package root. This pins the two
 // together. Type-only exports are erased at runtime and cannot be checked here -- a wrong name there

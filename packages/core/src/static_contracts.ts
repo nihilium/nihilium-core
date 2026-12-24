@@ -92,7 +92,6 @@ export function toAddressMap(networkId: number): AddressMap {
   }
   return addressMap;
   // return new BasicAddressMap({
-  //   "opening_proof": deployedProtocolContracts[networkId]?.opening_proof?.address,
   //   "TopLevelMerkleProof": deployedProtocolContracts[networkId].TopLevelMerkleProof.address,
   //   "MerkleTreeProof": deployedProtocolContracts[networkId]?.MerkleTreeProof?.address,
   //   "KeccakTreeEntry": deployedProtocolContracts[networkId]?.KeccakTreeEntry?.address,

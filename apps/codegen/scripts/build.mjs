@@ -1,8 +1,8 @@
-// Build script for the @nihilium/codegen CLI.
+// Build script for the nihilium-pq-codegen CLI.
 //
 // esbuild bundles src/index.ts and its whole dependency graph — including the workspace
-// package @nihilium/core — into a single self-contained dist/cli.js, so the published
-// package runs with plain `npx @nihilium/codegen` and none of the unpublished @nihilium/*
+// package @nihilium-pq/core — into a single self-contained dist/cli.js, so the published
+// package runs with plain `npx @nihilium-pq/codegen` and none of the unpublished @nihilium-pq/*
 // workspace links need to exist on the consumer. The entry carries a `#!/usr/bin/env node`
 // shebang which esbuild preserves.
 
@@ -23,10 +23,10 @@ await build({
   platform: "node",
   target: "node20",
   format: "cjs",
-  // Resolve @nihilium/core to its BROWSER entry: codegen only needs the module library +
+  // Resolve @nihilium-pq/core to its BROWSER entry: codegen only needs the module library +
   // collection compilation (in common_index), and the browser entry provides those while
-  // stubbing Processor — which keeps the native @nihilium/dlog-solver-rs .node addon (a
-  // Node-only binary esbuild can't bundle) out of the graph entirely.
+  // stubbing the server pieces (Processor, key backends, data stream). It also resolves the wasm
+  // packages to their inline builds, which carry the wasm inside the bundle.
   conditions: ["browser"],
   legalComments: "none",
   logLevel: "info",

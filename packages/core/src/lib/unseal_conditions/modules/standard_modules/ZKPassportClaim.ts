@@ -10,7 +10,7 @@ const SIGNAL_TREE_DEPTH = 8;
 /**
  * The commitment material a caller has to supply. Deriving it needs ZKPassport's own EVM parameter
  * commitment functions, which is why it is an input rather than something this module computes:
- * @nihilium/core takes no ZKPassport dependency. See @nihilium/client-sdk/zkpassport, whose
+ * @nihilium-pq/core takes no ZKPassport dependency. See @nihilium-pq/client-sdk/zkpassport, whose
  * getSignalLeaves() is the single definition of `leaves` and its ordering.
  */
 export type ZKPassportCommitments = {
@@ -206,7 +206,7 @@ export abstract class ZKPassportClaimModule extends UnsealConditionModule {
         return {
             commitments: {
                 type_order: ["Other"], user_input: true, required: true,
-                description: "Candidate signal commitments: { leaves, custom_data }. See @nihilium/client-sdk/zkpassport",
+                description: "Candidate signal commitments: { leaves, custom_data }. See @nihilium-pq/client-sdk/zkpassport",
             },
             zkpassport_proof: {
                 type_order: ["HexString"], user_input: true, required: true,

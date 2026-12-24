@@ -7,7 +7,7 @@ export { ArkworksBackend, canUseArkThreads } from './ark-backend';
 export type { ArkThreading } from './ark-backend';
 
 // Kept on globalThis, not in module scope: the browser client-sdk ends up with two copies of this
-// package (its own import plus the one inlined into @nihilium/core's bundle), and the setting must
+// package (its own import plus the one inlined into @nihilium-pq/core's bundle), and the setting must
 // reach the circuits core actually proves with.
 const GLOBAL_KEY = '__nihiliumProverBackend';
 

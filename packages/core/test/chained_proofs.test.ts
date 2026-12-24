@@ -38,6 +38,8 @@ describe("ChainedProofs", () => {
         await chainedProof.attach(chainedProofAddress);
 
         addressMap = staticContracts.toAddressMap(staticContracts.NETWORK_IDS.ANVIL);
+        // The opening step is not in the committed local deployment file; any address compiles.
+        addressMap.addAddress("OpeningVerifier", verifierAddress);
         //expect(chainedProof).to.be.an("object");
     });
 
@@ -54,7 +56,8 @@ describe("ChainedProofs", () => {
         //     assert.deepEqual(compiledModule.actions[i].params, compiledModuleList.actions[i].params);
         // }
 
-        assert.equal(compiledModule.actions.length, 12);
+        // five proofs, each prepared and verified, and four signals passed between them
+        assert.equal(compiledModule.actions.length, 14);
     });
 
     it("should compile AfterTime user_input as pass_signal when mapped", async () => {
@@ -107,7 +110,6 @@ describe("ChainedProofs", () => {
         compiledTemplate.compile({
             "threshold": 1234567890n,
             "delay": 1234567890n,
-            "metadata_root_hash": 1234567890n,
         }, {
             "test_data_stream": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
         });
@@ -142,7 +144,8 @@ describe("ChainedProofs", () => {
         const userInputNames = compiledTemplate.user_inputs.flat().map(u => u.name);
         assert.isFalse(userInputNames.includes("threshold"));
         assert.isTrue(userInputNames.includes("delay"));
-        assert.isTrue(userInputNames.includes("metadata_root_hash"));
+        // the metadata root is bound by the package's own commitment, not by an input of the path
+        assert.isFalse(userInputNames.includes("metadata_root_hash"));
 
         const afterTimeCompiled = compiledTemplate.compiled_collection.compiled_modules[0]
             .find(m => m.module_name === "AfterTimeModule");
@@ -155,61 +158,43 @@ describe("ChainedProofs", () => {
 
         compiledTemplate.compile({
             "delay": 1234567890n,
-            "metadata_root_hash": 1234567890n,
         }, {
             "test_data_stream": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
         });
         var unsealRoot = await compiledTemplate.getUnsealRoot();
         assert.isString(unsealRoot);
     });
-    it("should hash equilivantly", async () => {
-        const chainedProofLocal = new ChainedProof("0x1234", "0x4567", ethers.provider);
-        var state = {
-            current_hash:
-                ethers.ZeroHash,  // Use zero hash instead of empty string
+    it("should hash equivalently", async () => {
+        // Every action kind, on the contract and in TypeScript. The solidity_dryrun_* calls throw
+        // when the contract's state hash differs from the local one.
+        const signer = await ethers.provider.getSigner();
+        const contract = await (await ethers.getContractFactory("ChainedProofV2")).deploy(verifierAddress, verifierAddress);
+        const address = await contract.getAddress();
+        const v2 = new ChainedProof(address, address, ethers.provider, signer);
+        await v2.initializeSolidity();
+        const word = (v: string) => ethers.zeroPadValue(v, 32);
+        let state: any = {
+            current_hash: ethers.ZeroHash,
             current_index: 0,
             outputs: [],
             prepared_public_inputs: [],
-            prepared_proof: "0x",  // Use "0x" for empty bytes instead of ""
+            prepared_proof: "0x",
             proof_verifier: ethers.ZeroAddress,
             initiator: ethers.ZeroAddress,
             verifier_must_be_true: false,
         };
-        var scstate = Object.assign({}, state);
+        state = await v2.solidity_dryrun_prepare_next_proof(state, verifierAddress, true, [word("0x1234"), word("0x4567")], "0x7890");
+        // a static input pins a public input; here to the value the prover supplied
+        state = await v2.solidity_dryrun_chain_static_input(state, 0x1234n, 0);
+        state = await v2.solidity_dryrun_chain_proof_verify(state, 0b11n, false);
+        assert.deepEqual(state.outputs, [word("0x1234"), word("0x4567")]);
 
-
-        assert.equal(state.current_hash, scstate.current_hash);
-
-        state = await ChainedProof.dryrun_prepare_next_proof(state, verifierAddress, true, ["0x1234", "0x4567"], "0x7890");
-        scstate = await chainedProof.dryrunPrepareNextProof(scstate, verifierAddress, true,
-            [ethers.zeroPadValue("0x1234", 32), ethers.zeroPadValue("0x4567", 32)],
-            ethers.zeroPadValue("0x7890", 32));
-        assert.equal(state.current_hash, scstate.current_hash);
-
-        state = ChainedProof.dryrun_chain_static_input(state, BigInt(ethers.zeroPadValue("0x1234", 32)), 0);
-
-        scstate = await chainedProof.dryrunChainStaticInput(scstate,
-            BigInt(ethers.zeroPadValue("0x1234", 32)), 0);
-        assert.equal(state.current_hash, scstate.current_hash);
-
-        state = await ChainedProof.dryrun_chain_proof_verify(state, true);
-        scstate = await chainedProof.dryrunChainProofVerify(scstate, true);
-        assert.equal(state.current_hash, scstate.current_hash);
-
-        state = await ChainedProof.dryrun_prepare_next_proof(state, verifierAddress, true, ["0x1234", "0x4567"], "0x7890");
-        scstate = await chainedProof.dryrunPrepareNextProof(scstate, verifierAddress, true,
-            [ethers.zeroPadValue("0x1234", 32), ethers.zeroPadValue("0x4567", 32)],
-            ethers.zeroPadValue("0x7890", 32));
-        assert.equal(state.current_hash, scstate.current_hash);
-
-        state = ChainedProof.dryrun_chain_pass_signal(state, [0, 1], 0, [0, 1], true);
-        scstate = await chainedProof.dryrunChainPassSignal(scstate, [0, 1], 0, [0, 1], true);
-        assert.equal(state.current_hash, scstate.current_hash);
-
-
-        state = await ChainedProof.dryrun_chain_proof_verify(state, false);
-        scstate = await chainedProof.dryrunChainProofVerify(scstate, false);
-        assert.equal(state.current_hash, scstate.current_hash);
+        state = await v2.solidity_dryrun_prepare_next_proof(state, verifierAddress, true, [word("0xaa"), word("0xbb")], "0x7890");
+        state = await v2.solidity_dryrun_chain_pass_signal(state, [0, 1], [1, 1], false);
+        assert.equal(state.prepared_public_inputs[0], word("0x4567"));
+        // keep only the second new output
+        state = await v2.solidity_dryrun_chain_proof_verify(state, 0b1000n, false);
+        assert.deepEqual(state.outputs, [word("0xbb")]);
     });
 
     it("should compile and run collection with forks", async () => {
@@ -255,11 +240,13 @@ describe("ChainedProofs", () => {
         var visual_edges_all = collection.visual_edges_all();
         console.log(visual_forks);
         console.log(visual_edges_all);
+        // a collection with more than one path needs its paths named before it compiles
+        collection.set_named_fork(0, "main");
+        collection.set_named_fork(1, "alternative");
         const compiledTemplate = collection.createTemplate(addressMap);
         compiledTemplate.compile({
             "threshold": 10000000000n,
             "delay": 5000000000n,
-            "metadata_root_hash": 9999999999n,
             "merkle_root": 9999999999n,
         }, {
             "test_data_stream": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",

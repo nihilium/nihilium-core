@@ -5,20 +5,16 @@
 //!
 //! Every point accepted from outside goes through `curve::point_from_xy`, which checks that it is on the curve
 //! and in the prime-order subgroup. The circuits make the same check with the witness `P == 4·Q`.
+//!
+//! No protocol key lives on Bandersnatch any more (sealing uses one-time P-521 + ML-KEM keys, crate
+//! nihilium-seal; processors sign with a hybrid P-521 + ML-DSA key). `curve` stays as the reference for
+//! the circom library `bandersnatch.circom`, which the Groth16 pipeline's smoke circuit uses.
 pub mod circuit_inputs;
 pub mod curve;
-pub mod dleq;
-pub mod dlog;
-pub mod dte;
-pub mod ecies;
-pub mod elgamal;
 pub mod error;
 pub mod field;
-pub mod keys;
 pub mod params;
-pub mod pok;
 pub mod poseidon2;
-pub mod schnorr;
 pub mod vectors;
 pub mod wasm;
 

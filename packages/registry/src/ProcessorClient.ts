@@ -8,7 +8,7 @@
  *   const client = new ProcessorClient(config);
  *   await client.init();          // syncs on-chain registration state
  *   await client.register();      // idempotent — skips if already registered
- *   await client.addAllKeys();    // idempotent — skips already-registered keys
+ *   await client.setHybridKey();  // idempotent: skips if the configured key is already current
  *   await client.stake.addStake(ZeroAddress, parseEther("1"));
  */
 
@@ -19,15 +19,16 @@ import {
   Contract,
   ContractTransactionResponse,
 } from "ethers";
-import { keyId as computeKeyId, isValidKey, proveKeyPossession, REGISTRY_KEY_TYPE } from "./keys";
-import { deriveKeypair } from "@nihilium/zkp-circuits";
+import { rpcProvider } from "./provider";
+import { ZeroHash, decodeBytes32String, encodeBytes32String } from "ethers";
+import { hybridKeyId } from "./keys";
 import { StakeManager } from "./StakeManager";
 import { processorRegistryAbi } from "./abis";
 import type {
   ProcessorConfig,
   ProcessorMetadata,
   KeyRecord,
-  KeyType,
+  ProcessorClass,
   ProcessorOnChainInfo,
 } from "./types";
 import { waitForState } from "./wait";
@@ -48,7 +49,7 @@ export class ProcessorClient {
 
   constructor(config: ProcessorConfig) {
     this.config   = { ...config };
-    this.provider = new JsonRpcProvider(config.rpcEndpoint);
+    this.provider = rpcProvider(config.rpcEndpoint);
     this.signer   = new Wallet(config.ethPrivateKey, this.provider);
     this.contract = new Contract(config.contractAddress, processorRegistryAbi, this.signer);
     this.stake    = new StakeManager(
@@ -106,59 +107,47 @@ export class ProcessorClient {
   }
 
   // -------------------------------------------------------------------------
-  // Key management
+  // Hybrid key
   // -------------------------------------------------------------------------
 
   /**
-   * Add a single Bandersnatch key to the registry, with a proof of possession of its secret scalar.
-   * Idempotent — skips silently if the derived public key already has a registered owner on-chain.
+   * Register the hybrid verifying key of this processor's key service and make it the current
+   * key. A previous key is retired on-chain, not removed: packages signed under it stay
+   * attributable to this processor.
    *
-   * The key pair is derived from the key secret exactly as the processor derives it
-   * (`deriveKeypair(secret, "he" | "signing")`, HKDF per purpose), so the registered key is the one the
-   * processor uses. Only the public key and the proof go on-chain.
+   * Defaults to the key, class and platform of the config. Idempotent: returns without a
+   * transaction if that key is already the current one.
    *
-   * @param keySecret  0x-prefixed hex key secret (at least 16 bytes)
-   * @param keyType    "HE" or "Signing"
+   * @returns the key id (keccak256 of the encoded key)
    */
-  async addKey(keySecret: string, keyType: KeyType): Promise<void> {
+  async setHybridKey(
+    hybridVerifyingKey: string | undefined = this.config.hybridVerifyingKey,
+    processorClass: ProcessorClass = this.config.processorClass ?? "guardian",
+    platform: string = this.config.platform ?? "",
+  ): Promise<string> {
     this._requireRegistered();
-
-    const { privKey, pubKey: [keyX, keyY] } = deriveKeypair(keySecret, keyType === "HE" ? "he" : "signing");
-    if (!isValidKey(keyX, keyY)) {
-      throw new Error(`ProcessorClient: derived public key is not a valid subgroup point (${keyType})`);
+    if (!hybridVerifyingKey) {
+      throw new Error("ProcessorClient.setHybridKey: no hybrid verifying key given or configured");
     }
+    if (processorClass === "guardian" && platform !== "") {
+      throw new Error("ProcessorClient.setHybridKey: a platform is only stated for class \"tee\"");
+    }
+    const id = hybridKeyId(hybridVerifyingKey);
+    if ((await this.contract.activeKey(this._address) as string) === id) return id;
 
-    // Idempotency check: if owner != ZeroAddress the key is already registered.
-    const id = computeKeyId(keyX, keyY);
-    const existing = await this.contract.keys(id) as [bigint, bigint, bigint, string, bigint];
-    if (existing[3] !== ZeroAddress) return; // already registered
-
-    const p = proveKeyPossession(privKey, {
-      chainId:  this._chainId,
-      registry: this.config.contractAddress,
-      sender:   this._address,
-      keyType:  REGISTRY_KEY_TYPE[keyType],
-    });
-
-    const tx: ContractTransactionResponse = await this.contract.addKey(
-      keyX, keyY, p.keyType, p.R[0], p.R[1], p.s, p.quarter[0], p.quarter[1]
+    const tx: ContractTransactionResponse = await this.contract.setHybridKey(
+      hybridVerifyingKey,
+      processorClass === "tee" ? 1 : 0,
+      platform === "" ? ZeroHash : encodeBytes32String(platform),
     ) as ContractTransactionResponse;
     await tx.wait();
+    await waitForState(async () => (await this.contract.activeKey(this._address) as string) === id, "ProcessorClient.setHybridKey");
+    return id;
   }
 
   /**
-   * Add all HE and Signing keys from the config.
-   * Idempotent — already-registered keys are skipped.
-   */
-  async addAllKeys(): Promise<void> {
-    this._requireRegistered();
-    for (const k of this.config.hePrivateKeys)      await this.addKey(k, "HE");
-    for (const k of this.config.signingPrivateKeys)  await this.addKey(k, "Signing");
-  }
-
-  /**
-   * Deactivate a key by its on-chain keyId (`keccak256(keyX ++ keyY)`).
-   * Idempotent — no-op if the key is already inactive.
+   * Retire a hybrid key without replacing it.
+   * Idempotent: silently returns if the key is already inactive.
    */
   async deactivateKey(id: string): Promise<void> {
     this._requireRegistered();
@@ -210,27 +199,28 @@ export class ProcessorClient {
   /** Ethereum address derived from `ethPrivateKey`. */
   get address(): string { return this._address; }
 
-  /** Full on-chain state for this processor including all keys. */
+  /** Full on-chain state for this processor including every hybrid key it has registered. */
   async getOnChainInfo(): Promise<ProcessorOnChainInfo> {
     this._requireInit();
 
-    type InfoTuple = [bigint, bigint, bigint, boolean, [string, string, string, string]];
+    type InfoTuple = [bigint, bigint, bigint, boolean, bigint, [string, string, string, string]];
     const info = await this.contract.getProcessorInfo(this._address) as InfoTuple;
-    const [gracePeriodSeconds, pendingGrace, pendingGraceAt, active, meta] = info;
+    const [gracePeriodSeconds, pendingGrace, pendingGraceAt, active, slashedAt, meta] = info;
 
     const keyIds = await this.contract.getProcessorKeys(this._address) as string[];
     const keys: KeyRecord[] = await Promise.all(keyIds.map(async (id) => {
-      const k = await this.contract.keys(id) as [bigint, bigint, bigint, string, bigint];
+      const k = await this.contract.keys(id) as [string, bigint, string, bigint, bigint];
       return {
-        keyId:         id,
-        keyX:          k[0],
-        keyY:          k[1],
-        keyType:       (k[2] === 0n ? "HE" : "Signing") as KeyType,
-        owner:         k[3],
-        isActive:      k[4] === 0n,
-        deactivatedAt: k[4],
+        keyId:          id,
+        owner:          k[0],
+        processorClass: (k[1] === 1n ? "tee" : "guardian") as ProcessorClass,
+        platform:       k[2] === ZeroHash ? "" : decodeBytes32String(k[2]),
+        addedAt:        k[3],
+        isActive:       k[4] === 0n,
+        deactivatedAt:  k[4],
       };
     }));
+    const activeKey = await this.contract.activeKey(this._address) as string;
 
     return {
       address:                       this._address,
@@ -238,29 +228,17 @@ export class ProcessorClient {
       gracePeriodSeconds,
       pendingGracePeriodSeconds:      pendingGrace,
       pendingGracePeriodRequestedAt: pendingGraceAt,
+      slashedAt,
+      stakeLockedUntil: await this.contract.stakeLockedUntil(this._address) as bigint,
       metadata: { name: meta[0], description: meta[1], url: meta[2], tor: meta[3] },
       keys,
+      activeKeyId: activeKey === ZeroHash ? null : activeKey,
     };
   }
 
-  /** Only the currently-active (non-deactivated) keys. */
-  async getActiveKeys(): Promise<KeyRecord[]> {
-    return (await this.getOnChainInfo()).keys.filter((k) => k.isActive);
-  }
-
-  /**
-   * Derive the public key coordinates for a given private key without touching
-   * the network — useful for pre-computing key IDs or sanity checks.
-   *
-   * @param keySecret  0x-prefixed hex key secret
-   * @param keyType    "HE" or "Signing" — selects the derivation purpose
-   */
-  async derivePublicKey(
-    keySecret: string,
-    keyType: KeyType
-  ): Promise<{ x: bigint; y: bigint; keyId: string }> {
-    const [x, y] = deriveKeypair(keySecret, keyType === "HE" ? "he" : "signing").pubKey;
-    return { x, y, keyId: computeKeyId(x, y) };
+  /** The current hybrid key, if there is one. */
+  async getActiveKey(): Promise<KeyRecord | null> {
+    return (await this.getOnChainInfo()).keys.find((k) => k.isActive) ?? null;
   }
 
   // -------------------------------------------------------------------------

@@ -14,6 +14,10 @@ const datastreamArtifact = require("../out/DatastreamRegistry.sol/DatastreamRegi
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const conditionArtifact  = require("../out/ConditionVerifierRegistry.sol/ConditionVerifierRegistry.json");
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const slashingArtifact   = require("../out/SlashingAuthority.sol/SlashingAuthority.json");
+
 export const processorRegistryAbi:         InterfaceAbi = processorArtifact.abi;
 export const datastreamRegistryAbi:        InterfaceAbi = datastreamArtifact.abi;
 export const conditionVerifierRegistryAbi: InterfaceAbi = conditionArtifact.abi;
+export const slashingAuthorityAbi:         InterfaceAbi = slashingArtifact.abi;

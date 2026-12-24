@@ -1,38 +1,20 @@
 /**
- * Registry key helpers: the on-chain key id and the proof of possession that `addKey` checks.
+ * Registry key helpers.
  *
- * Keys are Bandersnatch points in the prime-order subgroup. The proof of possession is built in Rust
- * (crypto-rs `pok`, through `cryptoTools.proveKeyPossession`) and verified on-chain by `Bandersnatch.sol`:
- * a Schnorr proof bound to the chain, the registry, the sender and the key type, plus Q with 4·Q == key.
- * No secret goes on-chain.
+ * A processor's key service signs packages with a hybrid key (ECDSA P-521 + ML-DSA-87). The
+ * registry stores the key's id and publishes the key in an event. No contract checks a hybrid
+ * signature: clients do, against a key whose id they read from the registry.
  */
 
-import { keccak256, solidityPacked } from "ethers";
-import { cryptoTools } from "@nihilium/zkp-circuits";
+import { getBytes, keccak256 } from "ethers";
 
-export type KeyPossessionProof = cryptoTools.KeyPossessionProof;
+/** Encoded hybrid verifying key: P-521 point (133 bytes) then ML-DSA-87 key (2592 bytes). */
+export const HYBRID_KEY_LENGTH = 2725;
 
-export const FIELD_MODULUS: bigint = cryptoTools.FIELD_MODULUS;
-export const SUBGROUP_ORDER: bigint = cryptoTools.SUBGROUP_ORDER;
-export const REGISTRY_KEY_TYPE = cryptoTools.REGISTRY_KEY_TYPE;
-
-/** keccak256(abi.encodePacked(x, y)): the key id the registry contracts store. */
-export function keyId(keyX: bigint, keyY: bigint): string {
-  return keccak256(solidityPacked(["uint256", "uint256"], [keyX, keyY]));
-}
-
-/** Whether (x, y) is a valid registry key: on the curve, in the prime-order subgroup, not the identity. */
-export function isValidKey(keyX: bigint, keyY: bigint): boolean {
-  return !(keyX === 0n && keyY === 1n) && cryptoTools.isValidPoint([keyX, keyY]);
-}
-
-/**
- * Prove possession of the secret scalar `sk` for an `addKey` call made by `sender` on `registry`.
- * keyType: 0 = HE, 1 = Signing (the DatastreamRegistry only takes Signing keys).
- */
-export function proveKeyPossession(
-  sk: bigint,
-  ctx: { chainId: bigint | number; registry: string; sender: string; keyType: number }
-): KeyPossessionProof {
-  return cryptoTools.proveKeyPossession(sk, ctx);
+/** keccak256 of the encoded hybrid verifying key: the key id the ProcessorRegistry stores. */
+export function hybridKeyId(hybridVerifyingKey: string): string {
+  if (getBytes(hybridVerifyingKey).length !== HYBRID_KEY_LENGTH) {
+    throw new Error(`A hybrid verifying key is ${HYBRID_KEY_LENGTH} bytes`);
+  }
+  return keccak256(hybridVerifyingKey);
 }

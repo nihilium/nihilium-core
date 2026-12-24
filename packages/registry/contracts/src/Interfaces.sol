@@ -5,7 +5,6 @@ pragma solidity ^0.8.0;
 // that registered contracts expose the expected API.
 import "@nihilium/core/contracts/Interfaces.sol";
 import "@nihilium/core/contracts/ChainedProofV2.sol";
-import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Processor Registry
@@ -14,6 +13,15 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 interface IProcessorRegistry {
     /// @notice Returns true if `processor` is registered and not slashed.
     function isActive(address processor) external view returns (bool);
+
+    /// @notice Returns true if `processor` has ever registered, whatever its state now.
+    function isKnown(address processor) external view returns (bool);
+}
+
+/// @notice What the slashing authority needs of the processor registry.
+interface IProcessorStake is IProcessorRegistry {
+    function setStakeLock(address processor, uint256 until) external;
+    function slash(address processor, address token) external;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -69,30 +77,17 @@ interface IConditionVerifierRegistry {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Slashing Authority
+// Key checks
 // ─────────────────────────────────────────────────────────────────────────────
-enum SlashingChallengeStatus {
-    PENDING,
-    CHALLENGED,
-    CHALLENGED_AND_PROVED,
-    CHALLENGED_AND_NOT_PROVED
+
+/// @notice Is `x` (66 bytes, big-endian) the private scalar of the P-521 point `point`
+///         (133 bytes, uncompressed)? Deployed from verifiers/P521.sol.
+interface IP521KeyCheck {
+    function isKeyPair(bytes calldata x, bytes calldata point) external pure returns (bool);
 }
 
-enum SlashingType {
-    CONDITION_CHECK,
-    DLEQ_LEAK,
-    PARTIAL_DECRYPTION_LEAK
-
-}
-interface ISlashingAuthority {
-    function startSlashingChallenge(
-        SlashingType slashing_type,
-        uint256 timeout_timestamp,
-        address defendant,
-        bytes calldata opening_proof_bytes, 
-        bytes32[] calldata opening_proof_public_inputs) external returns (bytes32);
-    
-    function getChallengeStatus(bytes32 challenge_id) external returns (SlashingChallengeStatus);
-    
-    //function slash(address processor, address token) external;
+/// @notice Is `ek` (1568 bytes) the ML-KEM-1024 encapsulation key generated from the seed `d`?
+///         Deployed from verifiers/MLKEM1024.sol.
+interface IMLKEM1024KeyCheck {
+    function isKeyPair(bytes32 d, bytes calldata ek) external pure returns (bool);
 }

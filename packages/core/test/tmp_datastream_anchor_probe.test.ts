@@ -3,7 +3,7 @@ import { ethers } from "hardhat";
 import { EVMDataStreamDualMerkleNonZK } from "../src/lib/data_stream/EVMDataStreamDualMerkleNonZK";
 import { DataStreamFilePersistence } from "../src/lib/persistence/DataStreamFilePersistence";
 import { createKeccakMerkelTree } from "../src/lib/utils";
-import { cryptoTools } from "@nihilium/zkp-circuits";
+import { cryptoTools } from "@nihilium-pq/zkp-circuits";
 
 // TEMPORARY diagnostic: does a posted value become provable once its round is anchored?
 describe("datastream anchoring probe", () => {

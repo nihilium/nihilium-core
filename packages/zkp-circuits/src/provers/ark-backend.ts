@@ -31,14 +31,14 @@ async function loadArkModule(threading: ArkThreading, proverWasm: string): Promi
   if (!modules.has(threading)) {
     modules.set(threading, (async () => {
       const [ark, wasmBytes] = await Promise.all([
-        threading === 'multi-thread' ? import('@nihilium/groth16-ark/mt') : import('@nihilium/groth16-ark'),
+        threading === 'multi-thread' ? import('@nihilium-pq/groth16-ark/mt') : import('@nihilium-pq/groth16-ark'),
         loadAsArrayBuffer(proverWasm),
       ]);
       try {
         await ark.default({ module_or_path: wasmBytes });
       } catch (e) {
         // the wasm comes from IPFS while the glue is bundled; they must be from the same build
-        throw new Error(`arkworks prover wasm (${proverWasm}) does not match the bundled @nihilium/groth16-ark glue; re-upload it after building: ${e}`);
+        throw new Error(`arkworks prover wasm (${proverWasm}) does not match the bundled @nihilium-pq/groth16-ark glue; re-upload it after building: ${e}`);
       }
       if (threading === 'multi-thread') await (ark as any).initThreadPool(navigator.hardwareConcurrency);
       return ark;

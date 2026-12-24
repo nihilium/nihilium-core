@@ -2,7 +2,7 @@ import { ethers } from "ethers";
 import { getDiscloseEVMParameterCommitment,
      getAgeEVMParameterCommitment, getDateEVMParameterCommitment,
     getBindEVMParameterCommitment, formatBoundData, ProofType } from "@zkpassport/utils";
-import * as nhsdk from "@nihilium/core";
+import * as nhsdk from "@nihilium-pq/core";
 const MRZ_BUFFER_LEN = 90;            // typical MRZ buffer length in ci    rcuits
 const MRZ_NAME_FIELD_LEN = 39;        // TD3 name-field length
 const DEFAULT_NAME_OFFSET_IN_MRZ90 = 5; // common placement; adjust if needed
@@ -85,7 +85,7 @@ const EVM_SIGNAL_MAP_INDEX:{[key:number]: any} = {
    * The candidate commitments that form the merkle tree, in tree order.
    *
    * This is the single definition of that ordering, and both sides depend on it: the sealer
-   * commits to the root of a tree built from this array, and @nihilium/core's ZKPassportModule
+   * commits to the root of a tree built from this array, and @nihilium-pq/core's ZKPassportModule
    * rebuilds the identical tree from the same array at unseal time. Reorder it and previously
    * created seals stop opening.
    *
@@ -109,7 +109,7 @@ const EVM_SIGNAL_MAP_INDEX:{[key:number]: any} = {
   }
 
   /**
-   * The commitment material @nihilium/core's ZKPassportModule takes as a production input. Core
+   * The commitment material @nihilium-pq/core's ZKPassportModule takes as a production input. Core
    * cannot derive this itself -- it would need ZKPassport's own parameter-commitment functions,
    * and core takes no ZKPassport dependency.
    */

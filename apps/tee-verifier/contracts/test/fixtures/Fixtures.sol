@@ -7,6 +7,10 @@ import {ChainedProofV2} from "@nihilium/core/contracts/ChainedProofV2.sol";
 import {IVerifier, IDataStream} from "@nihilium/core/contracts/Interfaces.sol";
 import {ValueInjection} from "@nihilium/core/contracts/proofs/ValueInjection.sol";
 import {ManualChoice} from "@nihilium/core/contracts/proofs/ManualChoice.sol";
+import {OpeningVerifier} from "@nihilium/core/contracts/proofs/OpeningVerifier.sol";
+import {KeccakTreeEntry} from "@nihilium/core/contracts/proofs/KeccakTreeEntry.sol";
+import {MerkleTreeProof} from "@nihilium/core/contracts/proofs/MerkleTreeProof.sol";
+import {TopLevelMerkleProof} from "@nihilium/core/contracts/proofs/TopLevelMerkleProof.sol";
 import {ConditionVerifierRegistry} from "@nihilium/registry/ConditionVerifierRegistry.sol";
 
 /// Datastream whose known roots are set directly.

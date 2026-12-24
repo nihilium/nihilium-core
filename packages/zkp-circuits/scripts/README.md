@@ -10,7 +10,6 @@
 
 ```bash
 cargo build --release -p groth16-ark            # from the repo root: ark-setup, vk2sol, r1cs-check
-./scripts/build_circuit.sh opening_proof
 ./scripts/build_circuit.sh hash_tie
 ```
 
@@ -30,12 +29,11 @@ below).
    PINATA_API_KEY=...
    PINATA_SECRET_API_KEY=...
    ```
-2. Build the circuit (above) and `@nihilium/groth16-ark` (`npm run build -w @nihilium/groth16-ark`).
+2. Build the circuit (above) and `@nihilium-pq/groth16-ark` (`npm run build -w @nihilium-pq/groth16-ark`).
    The prover wasm pinned here must come from the same build as the glue bundled into the SDK.
 3. Check what would be uploaded, then upload:
    ```bash
-   node scripts/upload_to_pinata.js opening_proof --dry-run
-   npm run upload:opening_proof
+   node scripts/upload_to_pinata.js hash_tie --dry-run
    npm run upload:hash_tie
    ```
 
@@ -58,7 +56,7 @@ It writes `src/ipfsrefs/<name>.json`:
 
 ```json
 {
-  "circuitName": "opening_proof",
+  "circuitName": "hash_tie",
   "suiteId": 1,
   "insecureDevSetup": false,
   "files": {

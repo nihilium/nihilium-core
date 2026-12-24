@@ -47,7 +47,7 @@ module.exports = defineConfig({
     rollupOptions: {
       // Left to the final bundle (client-sdk): the multi-thread glue's worker reference
       // (new URL(..., import.meta.url)) cannot be re-bundled once bundled here.
-      external: [/^@nihilium\/groth16-ark(\/|$)/],
+      external: [/^@nihilium-pq\/groth16-ark(\/|$)/],
     },
   },
 }); 

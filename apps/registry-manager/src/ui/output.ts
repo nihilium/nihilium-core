@@ -9,9 +9,11 @@
 import chalk from "chalk";
 import Table from "cli-table3";
 import { formatEther, ZeroAddress } from "ethers";
-import type { ProcessorOnChainInfo, KeyRecord } from "@nihilium/registry";
-import type { DatastreamOnChainInfo, DatastreamKeyRecord } from "@nihilium/registry";
-import type { StakeRow, KeysWithExposure } from "../lib/processor"; // same shape in datastream
+import type { ProcessorOnChainInfo, KeyRecord } from "@nihilium-pq/registry";
+import type { DatastreamOnChainInfo } from "@nihilium-pq/registry";
+import type { StakeRow, KeysWithExposure, HybridKeyPlan } from "../lib/processor"; // StakeRow: same shape in datastream
+import { identityEndpoint } from "../lib/processor";
+import { STORAGE_KEY_ENV, type GeneratedSecret } from "../lib/keygen";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -50,7 +52,51 @@ function formatWithdrawableAt(value: bigint): string {
 function keyStatus(isActive: boolean, deactivatedAt: bigint): string {
   if (isActive) return chalk.green("active");
   const ts = new Date(Number(deactivatedAt) * 1000).toISOString();
-  return chalk.red(`inactive @ ${ts}`);
+  return chalk.red(`retired @ ${ts}`);
+}
+
+/** "guardian", or "tee / <platform>". */
+function keyClass(k: { processorClass: string; platform: string }): string {
+  return k.platform ? `${k.processorClass} / ${k.platform}` : k.processorClass;
+}
+
+function sameId(a: string | null | undefined, b: string | null | undefined): boolean {
+  return !!a && !!b && a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * The lines of a processor's standing beyond active/inactive: slashed-at if it was slashed, the
+ * stake hold while one is running, the current hybrid key, and the keys it has retired.
+ * Shared by `processor status` and `list`.
+ */
+function printProcessorStanding(info: ProcessorOnChainInfo): void {
+  if (info.slashedAt > 0n) {
+    console.log(chalk.dim("Slashed at:    ") + chalk.red(formatTimestamp(info.slashedAt)));
+  }
+  if (info.stakeLockedUntil > BigInt(Math.floor(Date.now() / 1000))) {
+    console.log(
+      chalk.dim("Stake hold:    ") +
+        chalk.yellow(`until ${formatTimestamp(info.stakeLockedUntil)}`) +
+        chalk.dim(" (a case against this processor is open; stake cannot be withdrawn before then)")
+    );
+  }
+
+  const current = info.keys.find((k) => k.isActive && sameId(k.keyId, info.activeKeyId));
+  console.log(
+    chalk.dim("Hybrid key:    ") +
+      (current
+        ? `${current.keyId}  ${keyClass(current)}` + chalk.dim(`  registered ${formatTimestamp(current.addedAt)}`)
+        : chalk.yellow("none registered"))
+  );
+
+  const retired = info.keys.filter((k) => !k.isActive);
+  retired.forEach((k, i) => {
+    console.log(
+      chalk.dim(i === 0 ? "Retired keys:  " : "               ") +
+        `${k.keyId}  ${keyClass(k)}  ` +
+        chalk.red(`retired ${formatTimestamp(k.deactivatedAt)}`)
+    );
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -82,18 +128,24 @@ export function printProcessorStatus(info: ProcessorOnChainInfo, stakes?: StakeR
         : "")
   );
 
-  if (info.keys.length === 0) {
-    console.log(chalk.dim("\nNo keys registered."));
-  } else {
-    console.log();
-    printKeyTable(info.keys);
-  }
+  printProcessorStanding(info);
 
   if (stakes !== undefined) {
     console.log();
     console.log(chalk.bold("Stake"));
     printStakeTable(stakes);
   }
+}
+
+/**
+ * One processor's standing under the `list` table, which has no room for key ids.
+ */
+export function printProcessorListDetails(info: ProcessorOnChainInfo): void {
+  const statusBadge = info.isActive ? chalk.bgGreen.black(" ACTIVE ") : chalk.bgRed.white(" INACTIVE ");
+  console.log();
+  console.log(chalk.bold("Processor") + "  " + statusBadge);
+  console.log(chalk.dim("Address:       ") + info.address);
+  printProcessorStanding(info);
 }
 
 export function printDatastreamStatus(info: DatastreamOnChainInfo, stakes?: StakeRow[]): void {
@@ -117,13 +169,6 @@ export function printDatastreamStatus(info: DatastreamOnChainInfo, stakes?: Stak
         : "")
   );
 
-  if (info.keys.length === 0) {
-    console.log(chalk.dim("\nNo keys registered."));
-  } else {
-    console.log();
-    printDatastreamKeyTable(info.keys);
-  }
-
   if (stakes !== undefined) {
     console.log();
     console.log(chalk.bold("Stake"));
@@ -136,26 +181,26 @@ export function printDatastreamStatus(info: DatastreamOnChainInfo, stakes?: Stak
 // ---------------------------------------------------------------------------
 
 /**
- * Render the on-chain key table.
+ * Render the on-chain hybrid key table.
  *
- * When `servedKeyIds` is supplied (the set of keyIds the running processor
- * advertises on its `/identity` endpoint) an extra "Served" column is added
- * showing whether each on-chain key is actually being served. Omit it to skip
- * the column (e.g. when the endpoint could not be reached).
+ * When `servedKeyId` is supplied (the key id the running processor reports on
+ * its `/identity` endpoint) an extra "Served" column is added showing whether
+ * the node serves each on-chain key. Omit it to skip the column (e.g. when the
+ * endpoint could not be reached).
  */
-export function printKeyTable(keys: KeyRecord[], servedKeyIds?: Set<string>): void {
+export function printKeyTable(keys: KeyRecord[], servedKeyId?: string): void {
   if (keys.length === 0) {
     console.log(chalk.dim("No keys."));
     return;
   }
 
-  const withServed = servedKeyIds !== undefined;
+  const withServed = servedKeyId !== undefined;
 
   const t = new Table({
     head: [
       chalk.cyan("Key ID"),
-      chalk.cyan("Type"),
-      chalk.cyan("Public Key (x)"),
+      chalk.cyan("Class"),
+      chalk.cyan("Registered"),
       chalk.cyan("Status"),
       ...(withServed ? [chalk.cyan("Served")] : []),
     ],
@@ -164,16 +209,17 @@ export function printKeyTable(keys: KeyRecord[], servedKeyIds?: Set<string>): vo
 
   for (const k of keys) {
     const row = [
-      shortHex(k.keyId, 6),
-      k.keyType,
-      shortHex("0x" + k.keyX.toString(16), 8),
+      k.keyId,
+      keyClass(k),
+      formatTimestamp(k.addedAt),
       keyStatus(k.isActive, k.deactivatedAt),
     ];
     if (withServed) {
+      const served = sameId(k.keyId, servedKeyId);
       row.push(
-        !k.isActive
-          ? chalk.dim("—") // inactive keys are not expected to be served
-          : servedKeyIds!.has(k.keyId) ? chalk.green("✔") : chalk.red("✖"),
+        k.isActive
+          ? served ? chalk.green("✔") : chalk.red("✖")
+          : served ? chalk.red("✔ (retired!)") : chalk.dim("—"), // a retired key is not expected to be served
       );
     }
     t.push(row);
@@ -183,8 +229,9 @@ export function printKeyTable(keys: KeyRecord[], servedKeyIds?: Set<string>): vo
 }
 
 /**
- * Print the outcome of cross-checking on-chain keys against the processor's
- * live `/identity` endpoint. Called after `printKeyTable` in `keys list`.
+ * Print the outcome of cross-checking the current on-chain hybrid key against
+ * the key id the processor reports at its live `/identity` endpoint. Called
+ * after `printKeyTable` in `keys list`.
  */
 export function printKeyExposureCheck(report: KeysWithExposure): void {
   console.log();
@@ -196,62 +243,83 @@ export function printKeyExposureCheck(report: KeysWithExposure): void {
     return;
   }
 
-  const endpoint = `${report.identityUrl.replace(/\/$/, "")}/identity`;
+  const endpoint = identityEndpoint(report.identityUrl);
 
   if (report.identity === null) {
-    printError(`Could not reach ${endpoint} — skipped key verification.`);
+    printError(
+      `Could not get an identity from ${endpoint}` +
+        (report.identityUnavailable ? ` (${report.identityUnavailable})` : "") +
+        ` — skipped key verification.`,
+    );
     return;
   }
 
-  const activeOnChain = report.keys.filter((k) => k.isActive);
-  const notServed = activeOnChain.filter((k) => !report.servedKeyIds.has(k.keyId));
-  const unregistered = report.unregisteredServedKeys;
+  const served = report.identity.hybridKeyId;
+  const matches = sameId(report.activeKeyId, served);
 
-  if (notServed.length === 0 && unregistered.length === 0) {
-    printSuccess(`All active on-chain keys match the keys served at ${endpoint}.`);
+  if (matches && report.identityProblems.length === 0) {
+    printSuccess(`The current on-chain hybrid key is the key served at ${endpoint}.`);
     return;
   }
 
   console.log(chalk.yellow.bold(`⚠  Key mismatch against ${endpoint}`));
 
-  for (const k of notServed) {
-    console.log(
-      chalk.yellow("  • Registered on-chain but NOT served: ") +
-        `${shortHex(k.keyId, 6)} (${k.keyType})`,
-    );
+  if (!matches) {
+    if (report.activeKeyId === null) {
+      console.log(
+        chalk.yellow("  • Served by /identity but NOT registered on-chain: ") + served,
+      );
+    } else {
+      console.log(chalk.yellow("  • Current on-chain key is NOT the key served: "));
+      console.log(`      on-chain   ${report.activeKeyId}`);
+      console.log(`      /identity  ${served}`);
+    }
+    if (report.servedRetiredKey) {
+      console.log(
+        chalk.yellow("  • The node serves a key that was retired on-chain at ") +
+          formatTimestamp(report.servedRetiredKey.deactivatedAt) +
+          chalk.yellow("; a retired key cannot be registered again."),
+      );
+    } else if (report.identityProblems.length === 0) {
+      console.log(chalk.dim("    Run `registry-manager processor keys sync` to register the node's key."));
+    }
   }
-  for (const k of unregistered) {
-    console.log(
-      chalk.yellow("  • Served by /identity but NOT active on-chain: ") +
-        `${shortHex(k.keyId, 6)} (${k.keyType})`,
-    );
+  for (const problem of report.identityProblems) {
+    console.log(chalk.yellow("  • The node's identity is inconsistent: ") + problem);
   }
 }
 
-export function printDatastreamKeyTable(keys: DatastreamKeyRecord[]): void {
-  if (keys.length === 0) {
-    console.log(chalk.dim("No keys."));
+/**
+ * Say where the hybrid key of a `register` / `keys sync` run comes from and what
+ * registering it does. Only public material: a key id, never a secret.
+ */
+export function printHybridKeyPlan(plan: HybridKeyPlan): void {
+  if (plan.key === null) {
+    console.log(chalk.yellow.bold("⚠  No hybrid key to register"));
+    console.log(chalk.yellow(`   ${plan.identityUnavailable ?? "the node gave no identity"},`));
+    console.log(chalk.yellow("   and PROCESSOR_HYBRID_VERIFYING_KEY is not set."));
     return;
   }
 
-  const t = new Table({
-    head: [
-      chalk.cyan("Key ID"),
-      chalk.cyan("Public Key (x)"),
-      chalk.cyan("Status"),
-    ],
-    style: { head: [], border: [] },
-  });
+  const source =
+    plan.key.source === "identity"
+      ? `${identityEndpoint(plan.identityUrl!)} (processor id, chain id and key id checked)`
+      : "PROCESSOR_HYBRID_VERIFYING_KEY (not checked against a running node)";
 
-  for (const k of keys) {
-    t.push([
-      shortHex(k.keyId, 6),
-      shortHex("0x" + k.keyX.toString(16), 8),
-      keyStatus(k.isActive, k.deactivatedAt),
-    ]);
+  console.log(chalk.dim("Hybrid key:    ") + plan.key.keyId);
+  console.log(chalk.dim("Source:        ") + source);
+  console.log(chalk.dim("Class:         ") + keyClass(plan));
+  if (plan.key.source === "env" && plan.identityUnavailable) {
+    printInfo(`${plan.identityUnavailable}.`);
   }
-
-  console.log(t.toString());
+  if (plan.classMismatch) {
+    console.log(
+      chalk.yellow(
+        "⚠  PROCESSOR_CLASS / PROCESSOR_PLATFORM differ from what this key is registered with. " +
+          "A key's class is fixed when it is registered; nothing is changed.",
+      ),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -409,70 +477,62 @@ export function printClaimWarning(address: string, portalUrl: string): void {
   console.log();
 }
 
-export function printDerivedProcessorKey(data: {
-  keyType: "HE" | "Signing";
-  x: bigint;
-  y: bigint;
-  keyId: string;
-}): void {
-  console.log();
-  console.log(chalk.bold("Derived Processor Key"));
-  console.log(chalk.dim("Type:   ") + data.keyType);
-  console.log(chalk.dim("x (dec): ") + data.x.toString(10));
-  console.log(chalk.dim("y (dec): ") + data.y.toString(10));
-  console.log(chalk.dim("keyId:  ") + data.keyId);
+type SecretDestination =
+  | { kind: "clipboard"; method: string; confirmed: boolean }
+  | { kind: "file"; path: string };
+
+/** The one thing an operator must know about PROCESSOR_STORAGE_KEY, wherever the secret went. */
+export function printStorageKeyWarning(): void {
+  console.log(chalk.red.bold(`⚠  Back up ${STORAGE_KEY_ENV} now, somewhere that survives this machine.`));
+  console.log(chalk.red("   If it is lost, every package this processor ever issued is unrecoverable:"));
+  console.log(chalk.red("   nothing sealed through this processor can be unsealed again. There is no recovery."));
+  console.log(chalk.dim("   Never replace the storage key of a processor that has already issued packages."));
 }
 
 /**
- * Render freshly generated HE keys.
+ * Report freshly generated key-service secrets.
  *
- * Only public material is printed. The private keys left this process through
- * the clipboard (or a 0600 file) precisely so they stay out of terminal
+ * Only the names are printed. The values left this process through the
+ * clipboard (or a 0600 file) precisely so they stay out of terminal
  * scrollback and shell logs — do not add them to this output.
  */
-export function printGeneratedHEKeys(
-  keys: Array<{ x: bigint; y: bigint; keyId: string }>,
-  destination: { kind: "clipboard"; method: string; confirmed: boolean } | { kind: "file"; path: string },
-): void {
-  console.log();
-  console.log(chalk.bold(`Generated ${keys.length} HE key${keys.length === 1 ? "" : "s"}`));
-
-  keys.forEach((k, i) => {
-    console.log();
-    if (keys.length > 1) console.log(chalk.dim(`Key ${i + 1}`));
-    console.log(chalk.dim("x (dec): ") + k.x.toString(10));
-    console.log(chalk.dim("y (dec): ") + k.y.toString(10));
-    console.log(chalk.dim("keyId:   ") + k.keyId);
-  });
-
-  const plural = keys.length === 1 ? "" : "s";
-  const subject = keys.length === 1 ? "The private key was" : "The private keys were";
+export function printGeneratedSecrets(secrets: GeneratedSecret[], destination: SecretDestination): void {
+  const names = secrets.map((s) => s.name);
+  const one = secrets.length === 1;
+  const lines = one ? `The ${names[0]}=… line` : "The NAME=value lines";
 
   console.log();
+  console.log(chalk.bold(`Generated ${names.join(" and ")}`) + chalk.dim("  (32 random bytes each, hex)"));
+  console.log();
+
   if (destination.kind === "file") {
-    printSuccess(`Private key${plural} written to ${destination.path} (mode 0600).`);
+    printSuccess(`${lines} ${one ? "was" : "were"} written to ${destination.path} (mode 0600).`);
     console.log();
-    console.log(chalk.yellow(`⚠  ${subject} not printed and exist${keys.length === 1 ? "s" : ""} only in that file.`));
-    console.log(chalk.dim("   Move the PROCESSOR_HE_PRIVATE_KEYS line into your .env, delete the file, then run:"));
-    console.log(chalk.dim("     registry-manager processor register"));
-    return;
+    console.log(chalk.yellow(`⚠  The secret${one ? " was" : "s were"} not printed and exist${one ? "s" : ""} only in that file.`));
+    console.log(chalk.dim(`   Move the line${one ? "" : "s"} into the .env of your processor node, then delete the file.`));
+  } else {
+    if (destination.confirmed) {
+      printSuccess(`${lines} ${one ? "was" : "were"} copied to the clipboard via ${destination.method}.`);
+    } else {
+      printInfo(
+        `${lines} ${one ? "was" : "were"} sent to the clipboard via ${destination.method} — ` +
+          `verify the paste worked, as not every terminal honours it.`,
+      );
+    }
+    console.log();
+    console.log(chalk.yellow(`⚠  The secret${one ? " was" : "s were"} not printed and ${one ? "is" : "are"} not stored anywhere else.`));
+    console.log(chalk.dim(`   Paste ${one ? "it" : "them"} now into the .env of your processor node.`));
+    console.log(chalk.dim("   Clear your clipboard afterwards — it is readable by other apps."));
   }
 
-  if (destination.confirmed) {
-    printSuccess(`Private key${plural} copied to the clipboard via ${destination.method}.`);
-  } else {
-    printInfo(
-      `Private key${plural} sent to the clipboard via ${destination.method} — ` +
-        `verify the paste worked, as not every terminal honours it.`,
-    );
+  if (names.includes(STORAGE_KEY_ENV)) {
+    console.log();
+    printStorageKeyWarning();
   }
 
   console.log();
-  console.log(chalk.yellow(`⚠  ${subject} not printed and ${keys.length === 1 ? "is" : "are"} not stored anywhere else.`));
-  console.log(chalk.dim("   Paste it now into PROCESSOR_HE_PRIVATE_KEYS in your .env"));
-  console.log(chalk.dim("   (comma-separate to keep existing keys), then run:"));
+  console.log(chalk.dim("   Then start the processor node and register the hybrid key it derives from the seed:"));
   console.log(chalk.dim("     registry-manager processor register"));
-  console.log(chalk.dim("   Clear your clipboard afterwards — it is readable by other apps."));
 }
 
 export interface RegistryStakeListRow {

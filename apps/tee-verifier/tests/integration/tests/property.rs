@@ -7,7 +7,7 @@ use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_sol_types::SolCall;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
-use tee_evaluator::{ConditionSpec, Outcome, Step, unseal_root};
+use tee_evaluator::{ConditionSpec, Outcome, Step, unseal_root, PathProof};
 use tee_header::BlockSel;
 use tee_integration_tests::*;
 
@@ -70,15 +70,15 @@ fn holds_iff_reference_reaches_root() {
         .run(&strategy, |(steps, use_reference_root, random_root)| {
             let reference = w.reference(initiator, &steps);
             let expected = match (&reference, use_reference_root) {
-                (Some(st), true) => unseal_root(st.current_hash),
-                _ => unseal_root(B256::from(random_root)),
+                (Some(st), true) => unseal_root(st.current_hash, &PathProof::default()),
+                _ => B256::from(random_root),
             };
             let should_hold = reference.as_ref().is_some_and(|st| {
                 st.prepared_proof.is_empty()
                     && st.prepared_public_inputs.is_empty()
-                    && unseal_root(st.current_hash) == expected
+                    && unseal_root(st.current_hash, &PathProof::default()) == expected
             });
-            let spec = ConditionSpec { expected_unseal_root: expected, initiator, required_outputs: vec![] };
+            let spec = ConditionSpec { expected_unseal_root: expected, path_proof: PathProof::default(), initiator, required_outputs: vec![] };
             let o = ev.evaluate_condition(&spec, &steps, BlockSel::Finalized);
             prop_assert!(!matches!(o, Outcome::Unavailable(_)), "unavailable: {o:?} for {steps:?}");
             prop_assert_eq!(o.holds(), should_hold, "{:?} for {:?}", o, steps);

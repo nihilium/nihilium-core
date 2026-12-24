@@ -24,6 +24,7 @@ import {
   Contract,
   ContractTransactionResponse,
 } from "ethers";
+import { rpcProvider } from "./provider";
 import type { InterfaceAbi } from "ethers";
 import type { StakeManagerConfig, PendingRemoval } from "./types";
 import { processorRegistryAbi } from "./abis";
@@ -46,7 +47,7 @@ export class StakeManager {
    *                processor and datastream registries).
    */
   constructor(config: StakeManagerConfig, abi: InterfaceAbi = processorRegistryAbi) {
-    this.provider        = new JsonRpcProvider(config.rpcEndpoint);
+    this.provider        = rpcProvider(config.rpcEndpoint);
     this.signer          = new Wallet(config.ethPrivateKey, this.provider);
     this.contractAddress = config.contractAddress;
     this.contract        = new Contract(config.contractAddress, abi, this.signer);

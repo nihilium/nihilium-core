@@ -2,18 +2,22 @@
 src     = "contracts/src"
 test    = "test"
 out     = "out"
-# Tests call target/release/nihilium-cli (the Rust reference) through ffi for proofs of possession.
-ffi     = true
+# No test shells out: the slashing tests read their key material from a vector file (see below).
+ffi     = false
 fs_permissions = [
   { access = "read-write", path = "./cache_forge" },
   { access = "read", path = "../../params" },
+  # the protocol vectors of the Rust crate nihilium-seal, which the slashing tests take real key material from
+  { access = "read", path = "../../apps/tee-verifier/crates/seal-crypto/tests/vectors" },
 ]
 threads = 1
+# contracts of @nihilium/core import their neighbours by relative path
+allow_paths = ["../core"]
 # npm workspaces hoist packages to the workspace root
 libs    = ["../../node_modules", "node_modules", "lib"]
 cache   = true
 cache_path = "cache_forge"
-# Prague: the opening-proof verifiers use the EIP-2537 BLS12-381 precompiles (also the forge test EVM).
+# Prague: the Groth16 condition verifiers use the EIP-2537 BLS12-381 precompiles (also the forge test EVM).
 solc_version = "0.8.30"
 evm_version = "prague"
 remappings = [
@@ -24,6 +28,14 @@ remappings = [
 optimizer         = true
 optimizer_runs    = 200
 via_ir            = true
+
+# contracts/src/verifiers holds hand-written Yul arithmetic (P-521, ML-KEM-1024). It is compiled
+# with the legacy code generator: the IR optimiser forwards memory loads into variables, spills
+# them and recomputes expressions, which multiplies the gas of that code (ML-KEM key generation
+# goes over the per-transaction cap). Those contracts are deployed on their own and reached
+# through interfaces, so nothing else has to share this profile.
+additional_compiler_profiles = [{ name = "legacy", via_ir = false, optimizer_runs = 200 }]
+compilation_restrictions = [{ paths = "contracts/src/verifiers/**", via_ir = false }]
 
 [fmt]
 line_length = 100

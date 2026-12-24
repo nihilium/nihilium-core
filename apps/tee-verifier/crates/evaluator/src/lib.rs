@@ -15,19 +15,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use alloy_primitives::{Address, B256, Bytes, U256};
+use alloy_primitives::{Address, B256, Bytes, keccak256};
 use alloy_sol_types::{SolCall, SolValue};
 use revm::precompile::{PrecompileSpecId, Precompiles};
 use tee_abi::{
     IChainedProofV2, IConditionVerifierRegistry, IDatastreamRegistry, IImageRegistry, ProvingStateV2,
 };
 use tee_header::{BlockSel, HeaderError, HeaderSource, VerifiedExecHeader};
-use tee_policy::{PolicyConfig, UNSEAL_FIELD_MODULUS};
+use tee_policy::PolicyConfig;
 use tee_proofdb::{ExecRpc, ProofDb};
 
 use exec::{CallResult, Env, spec_for, unavailable_from_db};
 pub use inspector::TouchRecorder;
-pub use types::{ConditionSpec, DoesNotHold, Outcome, Step, UnavailableReason};
+pub use types::{ConditionSpec, DoesNotHold, Outcome, PathProof, Step, UnavailableReason};
 
 /// The image's own registry status, maintained by the service's self-check (spec §6).
 /// Starts as `Unknown`, and evaluation refuses (`Unavailable(ImageRevoked)`) until a
@@ -58,9 +58,20 @@ impl ImageGate {
     }
 }
 
-/// `current_hash mod r`.
-pub fn unseal_root(current_hash: B256) -> U256 {
-    U256::from_be_bytes(current_hash.0) % UNSEAL_FIELD_MODULUS
+/// The root a path hash leads to along a Merkle proof: `keccak256(left || right)` at each
+/// level, the side given by the bits of `proof.index`. With an empty proof, the path hash.
+///
+/// The caller must have checked that the proof has at most 256 levels.
+pub fn unseal_root(current_hash: B256, proof: &PathProof) -> B256 {
+    let mut node = current_hash;
+    for (level, sibling) in proof.elements.iter().enumerate() {
+        let mut buf = [0u8; 64];
+        let (left, right) = if proof.index.bit(level) { (sibling, &node) } else { (&node, sibling) };
+        buf[..32].copy_from_slice(left.as_slice());
+        buf[32..].copy_from_slice(right.as_slice());
+        node = keccak256(buf);
+    }
+    node
 }
 
 pub struct Evaluator<R> {
@@ -163,6 +174,9 @@ impl<R: ExecRpc + Clone> Evaluator<R> {
         if steps.is_empty() {
             return Err(not_hold(None, DoesNotHold::EmptyChain));
         }
+        if spec.path_proof.elements.len() > 256 {
+            return Err(not_hold(None, DoesNotHold::BadPathProof));
+        }
         if steps.len() as u64 > self.policy.max_steps {
             return Err(not_hold(
                 None,
@@ -184,7 +198,7 @@ impl<R: ExecRpc + Clone> Evaluator<R> {
         if !state.prepared_proof.is_empty() || !state.prepared_public_inputs.is_empty() {
             return Err(not_hold(None, DoesNotHold::UnfinishedChain));
         }
-        if unseal_root(state.current_hash) != spec.expected_unseal_root {
+        if unseal_root(state.current_hash, &spec.path_proof) != spec.expected_unseal_root {
             return Err(not_hold(None, DoesNotHold::RootMismatch));
         }
         for (index, value) in &spec.required_outputs {
@@ -433,13 +447,30 @@ fn decode_state(step: &Step, out: &[u8]) -> Option<ProvingStateV2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloy_primitives::U256;
+
+    fn node(left: B256, right: B256) -> B256 {
+        keccak256([left.as_slice(), right.as_slice()].concat())
+    }
 
     #[test]
-    fn unseal_root_reduces() {
-        let r = UNSEAL_FIELD_MODULUS;
-        assert_eq!(unseal_root(B256::from(r)), U256::ZERO);
-        assert_eq!(unseal_root(B256::from(r + U256::from(5))), U256::from(5));
-        assert_eq!(unseal_root(B256::from(U256::from(7))), U256::from(7));
+    fn unseal_root_without_a_proof_is_the_path_hash() {
+        let h = B256::repeat_byte(7);
+        assert_eq!(unseal_root(h, &PathProof::default()), h);
+    }
+
+    #[test]
+    fn unseal_root_follows_the_index_bits() {
+        let (leaf, s0, s1) = (B256::repeat_byte(1), B256::repeat_byte(2), B256::repeat_byte(3));
+        // index 0b01: right child at level 0, left child at level 1
+        let proof = PathProof { elements: vec![s0, s1], index: U256::from(1) };
+        assert_eq!(unseal_root(leaf, &proof), node(node(s0, leaf), s1));
+        // index 0b10: left at level 0, right at level 1
+        let proof = PathProof { elements: vec![s0, s1], index: U256::from(2) };
+        assert_eq!(unseal_root(leaf, &proof), node(s1, node(leaf, s0)));
+        // another position gives another root
+        let other = PathProof { elements: vec![s0, s1], index: U256::ZERO };
+        assert_ne!(unseal_root(leaf, &other), unseal_root(leaf, &proof));
     }
 
     #[test]

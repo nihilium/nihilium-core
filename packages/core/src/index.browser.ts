@@ -9,10 +9,18 @@ export * from './common_index';
 const stub = {}
 var Persistence = stub;
 var Processor = stub;
+var LocalKeyBackend = stub;
+var EnclaveKeyBackend = stub;
+var EnclaveError = stub;
+var enclaveSteps = stub;
 var DataStream = stub;
 export { 
   
-  Processor, 
+  Processor,
+  LocalKeyBackend,
+  EnclaveKeyBackend,
+  EnclaveError,
+  enclaveSteps,
   DataStream,
   Persistence,
  }

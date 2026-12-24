@@ -1,6 +1,6 @@
 {
-  "name": "@nihilium/zkp-circuits",
-  "version": "2.3.0",
+  "name": "@nihilium-pq/zkp-circuits",
+  "version": "3.0.0",
   "description": "Nihilium circom circuits (BLS12-381) with a TypeScript wrapper: arkworks Groth16 proving, crypto-rs cryptography",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -12,16 +12,15 @@
   },
   "scripts": {
     "build": "tsc && tsc --project tsconfig.browser.json && vite build --config vite.config.cjs",
-    "build-circuits": "./scripts/build_circuit.sh opening_proof && ./scripts/build_circuit.sh hash_tie",
+    "build-circuits": "./scripts/build_circuit.sh hash_tie",
     "build-circuit": "./scripts/build_circuit.sh",
     "test": "TS_NODE_PROJECT=./test/tsconfig.json ts-mocha -p test/tsconfig.json --no-config --timeout 5000000 --require mocha-suppress-logs \"test/circuits/*.test.ts\" \"test/*.test.ts\" --exit",
     "upload-to-pinata": "node ./scripts/upload_to_pinata.js",
-    "upload:opening_proof": "node ./scripts/upload_to_pinata.js opening_proof",
     "upload:hash_tie": "node ./scripts/upload_to_pinata.js hash_tie"
   },
   "dependencies": {
-    "@nihilium/crypto-rs": "2.3.0",
-    "@nihilium/groth16-ark": "2.3.0"
+    "@nihilium-pq/crypto-rs": "3.0.0",
+    "@nihilium-pq/groth16-ark": "3.0.0"
   },
   "devDependencies": {
     "@types/chai": "^4.3.20",

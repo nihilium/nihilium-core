@@ -3,14 +3,16 @@
  * Live end-to-end run against the processors and datastream the Nihilium API lists.
  *
  *   1. Preflight: every listed processor and datastream answers /identity on the expected chain, and
- *      every processor uses the ChainedProofV2 address in the SDK's static contracts for that chain.
+ *      every processor pins the ChainedProofV2 and OpeningVerifier addresses in the SDK's static
+ *      contracts for that chain.
  *   2. Seal k-of-n across all listed processors (paid: tokens come from the API with an API key).
+ *      Each processor's package is checked against the hybrid key id its registry entry states.
  *   3. Encrypt a message to the seal's vault public key.
  *   4. Round-trip the seal through JSON, as a caller storing it would.
  *   5. Unseal with every k-subset of processors, each with a fresh client and state store. Each run
- *      publishes reveal values, waits until the datastream can prove them, produces the opening and
- *      chained proofs, and collects the processors' shares. Each recovered vault key must decrypt the
- *      message, and all subsets must recover the same key.
+ *      publishes reveal values, waits until the datastream can prove them, produces the condition
+ *      paths, and collects the one-time keys the processors release. Each recovered vault seed must
+ *      decrypt the message, and all subsets must recover the same seed.
  *
  * Spends API credits (one processor token per processor) and makes the datastream post on-chain.
  *
@@ -25,6 +27,10 @@
  *   THRESHOLD          default 2
  *   PROCESSOR_COUNT    default: every active processor the API lists
  *   OUT_DIR            where the seal JSON is written (default: os.tmpdir())
+ *   ALLOW_UNREGISTERED_PROCESSOR_KEYS=1
+ *                      accept the hybrid key a processor reports when the API lists no key id for it.
+ *                      Without a registered key id a processor cannot be held to its packages; use
+ *                      this against a test deployment only.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -39,7 +45,7 @@ import {
   InMemoryUnsealingStateStore,
   NihiliumPaymentProviderClientAPIKEY_DO_NOT_USE,
   deployedProtocolContracts,
-} from "@nihilium/client-sdk";
+} from "@nihilium-pq/client-sdk";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const apiUrl = process.env.NIHILIUM_API_URL ?? "https://api.nihilium.io";
@@ -84,7 +90,10 @@ async function main() {
   const key = apiKey();
   const expectedChained = deployedProtocolContracts[chainId]?.ChainedProofV2?.address;
   if (!expectedChained) throw new Error(`No ChainedProofV2 in the SDK's static contracts for chain ${chainId}`);
-  log(`API ${apiUrl}, chain ${chainId}, ChainedProofV2 ${expectedChained}`);
+  const expectedOpening = deployedProtocolContracts[chainId]?.OpeningVerifier?.address;
+  if (!expectedOpening) throw new Error(`No OpeningVerifier in the SDK's static contracts for chain ${chainId}`);
+  const allowUnregistered = process.env.ALLOW_UNREGISTERED_PROCESSOR_KEYS === "1";
+  log(`API ${apiUrl}, chain ${chainId}, ChainedProofV2 ${expectedChained}, OpeningVerifier ${expectedOpening}`);
 
   // 1. Preflight
   const listed = (await getJson(`${apiUrl}/api/get-processors`)).filter((p) => p.active);
@@ -94,13 +103,18 @@ async function main() {
     const id = (await getJson(`${p.url}/identity`)).result;
     check(`${p.name} on chain ${chainId}`, String(id.chain_id) === String(chainId), p.url);
     check(`${p.name} uses ChainedProofV2`, id.chained_proof_address.toLowerCase() === expectedChained.toLowerCase());
+    check(`${p.name} uses OpeningVerifier`, id.opening_verifier_address?.toLowerCase() === expectedOpening.toLowerCase());
+    check(`${p.name} reports the listed identity`, id.processor_id?.toLowerCase() === p.ethAddress?.toLowerCase());
+    if (!allowUnregistered) {
+      check(`${p.name} has a registered hybrid key id`, !!p.hybridKeyId && p.hybridKeyId.toLowerCase() === id.hybrid_key_id);
+    }
   }
   const streams = (await getJson(`${apiUrl}/api/get-datastreams`)).filter((d) => d.active);
   const ds = (await getJson(`${streams[0].url}/identity`)).result;
   check(`${streams[0].name} on chain ${chainId}`, String(ds.chain_id) === String(chainId), `${streams[0].url}, ${ds.address}`);
 
   // 2. Seal
-  const client = new NihiliumClient({ apiUrl, network: chainId });
+  const client = new NihiliumClient({ apiUrl, network: chainId, allowUnregisteredProcessorKeys: allowUnregistered });
   const { collection, template } = createRevealOnlyCollection(chainId);
   const sealing = await client.sealingClient({
     template,
@@ -111,7 +125,7 @@ async function main() {
   sealing.set_state_store(new InMemorySealingStateStore());
   log(`Sealing ${threshold}-of-${count}...`);
   const seal = await sealing.start_sealing(0n);
-  check("seal produced", seal.packages.length === count && seal.fdt_seal.threshold === threshold,
+  check("seal produced", seal.packages.length === count && seal.access.subsets.length === subsets(count, threshold).length,
     `${seal.packages.length} packages: ${seal.packages.map((p) => p.public_package.processor_url).join(", ")}`);
   check("seal carries a vault public key", !!seal.vault_public_key);
 
@@ -137,7 +151,7 @@ async function main() {
     check(`unseal [${subset.join(", ")}] decrypts the vault message`, text === message);
     recovered.push(secret);
   }
-  check("every subset recovers the same vault key", recovered.every((s) => s === recovered[0]));
+  check("every subset recovers the same vault seed", recovered.every((s) => s === recovered[0]));
 }
 
 main()

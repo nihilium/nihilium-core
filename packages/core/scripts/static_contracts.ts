@@ -57,7 +57,7 @@ export const VERIFIER_CONFIGS: VerifierConfig[] = [
     { name: "ManualChoice", artifactPath: "contracts/proofs/ManualChoice.sol/ManualChoice", contractPath: "contracts/proofs/ManualChoice.sol:ManualChoice" },
     { name: "ValueInjection", artifactPath: "contracts/proofs/ValueInjection.sol/ValueInjection", contractPath: "contracts/proofs/ValueInjection.sol:ValueInjection" },
     { name: "Poseidon2Verifier", artifactPath: "contracts/proofs/Poseidon2.sol/Poseidon2Verifier", contractPath: "contracts/proofs/Poseidon2.sol:Poseidon2Verifier" },
-    { name: "opening_proof", artifactPath: "contracts/proofs/opening_proof.sol/opening_proof", contractPath: "contracts/proofs/opening_proof.sol:opening_proof" },
+    { name: "OpeningVerifier", artifactPath: "contracts/proofs/OpeningVerifier.sol/OpeningVerifier", contractPath: "contracts/proofs/OpeningVerifier.sol:OpeningVerifier" },
     { name: "hash_tie", artifactPath: "contracts/proofs/hash_tie.sol/hash_tie", contractPath: "contracts/proofs/hash_tie.sol:hash_tie" },
     { name: "ZkPassportCustomDataFormatProof", artifactPath: "contracts/proofs/FormatBoundData.sol/FormatBoundData", contractPath: "contracts/proofs/FormatBoundData.sol:FormatBoundData" },
     // Retired or not yet in the set -- kept as a record of what was deliberately left out:
@@ -146,7 +146,7 @@ export const REGISTRY_CLASSIFICATION: Readonly<Record<string, RegistryClass>> = 
     ManualChoice: pureCondition("Manual choice signal"),
     ValueInjection: pureCondition("Static value injection"),
     Poseidon2Verifier: pureCondition("Groth16: Poseidon2 preimage"),
-    opening_proof: pureCondition("Groth16: seal opening proof"),
+    OpeningVerifier: pureCondition("Keccak: opening of a seal package's commitments"),
     hash_tie: pureCondition("Groth16: hash tie between commitments"),
     ZkPassportCustomDataFormatProof: pureCondition("ZKPassport custom data bound to the reveal value"),
 
@@ -201,4 +201,6 @@ export const REGISTRY_SKIPPED: Readonly<Record<string, string>> = {
     EmpheralDualMerkleTreeKeccak: "datastream contract -- listed by DatastreamRegistry, not the condition registry",
     EmpheralMerkleTreeKeccak: "legacy datastream contract, no longer deployed",
     ChainedProof: "legacy chained proof engine, superseded by ChainedProofV2",
+    // Still a key in the deployment files of chains deployed before the v0.6 construction.
+    opening_proof: "retired Groth16 opening-proof verifier, superseded by OpeningVerifier",
 };

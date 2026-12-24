@@ -1,6 +1,6 @@
 [package]
 name = "tee-service"
-description = "In-TEE ChainedProofV2 verifier service: /status, /attestation, image self-check, key-release hook"
+description = "In-TEE ChainedProofV2 verifier service: /status, /attestation, image self-check, key release"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,7 +20,13 @@ tee-header.workspace = true
 tee-evaluator.workspace = true
 tee-attest.workspace = true
 tee-envelope = { workspace = true, features = ["server"] }
+nihilium-seal = { path = "../../crates/seal-crypto" }
 alloy-primitives.workspace = true
+alloy-sol-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+rand_core = { version = "0.10", default-features = false }
 axum.workspace = true
 tokio.workspace = true
 tracing.workspace = true

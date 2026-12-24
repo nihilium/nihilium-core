@@ -1,5 +1,5 @@
-import * as nhsdk from '@nihilium/core';
-import { getProcessors, getDatastreams, getProcessorEndpoint } from './lib/endpoint-selection';
+import * as nhsdk from '@nihilium-pq/core';
+import { getProcessors, getDatastreams, getProcessorEndpoint, sealProcessorEndpoints } from './lib/endpoint-selection';
 import type { SelectableProcessor, SelectableDataStream } from './lib/types';
 
 /**
@@ -24,6 +24,11 @@ export type NihiliumClientOptions = {
     apiUrl?: string;
     /** Default network id for collections/contracts. Defaults to NETWORK_IDS.ANVIL */
     network?: number;
+    /**
+     * Accept processors whose registry entry carries no hybrid key id, taking the key they report
+     * about themselves. Local development and tests only.
+     */
+    allowUnregisteredProcessorKeys?: boolean;
 };
 
 function toList(v?: string | string[]): string[] | undefined {
@@ -50,17 +55,20 @@ function matches(endpoint: SelectableProcessor | SelectableDataStream, filter: E
 export class NihiliumClient {
     readonly apiUrl: string;
     readonly network: number;
+    readonly allowUnregisteredProcessorKeys: boolean;
 
     constructor(options: NihiliumClientOptions = {}) {
         this.apiUrl = options.apiUrl ?? 'https://api.nihilium.io';
         this.network = options.network ?? nhsdk.NETWORK_IDS.ANVIL;
+        this.allowUnregisteredProcessorKeys = options.allowUnregisteredProcessorKeys ?? false;
     }
 
     /** Select up to `count` processors matching `filter`, resolved to ProcessorEndpoints. */
     async selectProcessors(filter: EndpointFilter = {}, count: number = 1): Promise<nhsdk.types.ProcessorEndpoint[]> {
         const all = await getProcessors(this.apiUrl);
         const chosen = all.filter((p) => matches(p, filter)).slice(0, count);
-        return Promise.all(chosen.map((p) => getProcessorEndpoint(p)));
+        return Promise.all(chosen.map((p) =>
+            getProcessorEndpoint(p, { allowUnregisteredKey: this.allowUnregisteredProcessorKeys })));
     }
 
     /** Select up to `count` datastreams matching `filter`, returned as initialized clients. */
@@ -73,60 +81,59 @@ export class NihiliumClient {
     }
 
     /**
-     * Build a k-of-n threshold sealing client for a template: selects `processorCount` (default k)
-     * processors + one datastream (by filter) and wires them into a NihiliumSealingClient. The
-     * returned client is not started — call `start_sealing(metadataRoot)` to produce the
-     * NihiliumSeal. `payment` is an optional per-operation strategy for authorized processors.
+     * Build a sealing client for a template: selects the processors and one datastream (by filter)
+     * and wires them into a NihiliumSealingClient. The returned client is not started: call
+     * `start_sealing(metadataRoot)` to produce the NihiliumSeal. `payment` is an optional
+     * per-operation strategy for authorized processors.
+     *
+     * Who can open the seal is either a threshold (`threshold` of `processorCount`, default
+     * k-of-k) or an explicit access structure over `processorCount` processors.
      */
     async sealingClient(opts: {
         template: nhsdk.types.UnsealConditionTemplate;
-        threshold: number;
+        threshold?: number;
+        /** Qualifying subsets of processor indices; use instead of `threshold`. */
+        access?: nhsdk.types.AccessStructure;
         processorCount?: number;
-        searchWidth?: number;
         filter?: EndpointFilter;
         payment?: nhsdk.PaymentProvider;
-        encryptionMode?: nhsdk.NihiliumEncryptionMode;
+        /** The chain the unseal conditions are evaluated on. Defaults to the client's network. */
+        chainId?: number | bigint;
     }): Promise<nhsdk.NihiliumSealingClient> {
-        const count = opts.processorCount ?? opts.threshold;
-        if (count < opts.threshold) {
-            throw new Error(`processorCount (${count}) must be >= threshold (${opts.threshold})`);
+        if ((opts.threshold === undefined) === (opts.access === undefined)) {
+            throw new Error("Give either a threshold or an access structure");
+        }
+        const needed = opts.access
+            ? Math.max(...opts.access.subsets.flat()) + 1
+            : opts.threshold!;
+        const count = opts.processorCount ?? needed;
+        if (count < needed) {
+            throw new Error(`processorCount (${count}) must be >= ${needed}`);
         }
         const processors = await this.selectProcessors(opts.filter, count);
+        if (processors.length < count) {
+            throw new Error(`Only ${processors.length} processors match; ${count} are needed`);
+        }
         const [dataStream] = await this.selectDataStreams(opts.filter, 1);
         return new nhsdk.NihiliumSealingClient(
             processors,
             [dataStream],
             opts.template,
-            opts.threshold,
-            opts.payment,
-            opts.encryptionMode,
-            opts.searchWidth,
+            opts.access ?? opts.threshold!,
+            { chainId: opts.chainId ?? this.network, paymentProvider: opts.payment },
         );
     }
 
     /**
-     * Build a threshold unsealing client for a stored NihiliumSeal. Resolves the processor for each
-     * of the seal's packages (in package order, since the unseal client maps packages[i] ->
-     * processors[i]) and the datastreams recorded in the seal. The returned client is not started —
-     * call `start_unsealing([...k processor indices])` to recover the secret. Unsealing is unpaid.
+     * Build an unsealing client for a stored NihiliumSeal, from the processors and datastreams the
+     * seal records (in package order). The returned client is not started: call
+     * `start_unsealing([...processor indices])` with a qualifying subset to recover the vault seed.
+     * Unsealing is unpaid.
      */
     async unsealingClient(
         seal: nhsdk.types.NihiliumSeal,
         opts: { collection?: nhsdk.types.UnsealConditionCollection } = {},
     ): Promise<nhsdk.NihiliumUnsealingClient> {
-        const processors = await Promise.all(
-            seal.packages.map((pkg) =>
-                getProcessorEndpoint({
-                    url: pkg.public_package.processor_url,
-                    name: 'Processor',
-                    // Unseal is unpaid, so server_address is unused — a placeholder is fine.
-                    ethAddress: '0x0000000000000000000000000000000000000000',
-                    is_tor: false,
-                    jurisdiction: 'US',
-                    stake: 0n,
-                }),
-            ),
-        );
         const urls = Array.from(
             new Set(seal.packages.flatMap((pkg) => pkg.public_package.data_stream_urls)),
         );
@@ -134,7 +141,7 @@ export class NihiliumClient {
         await Promise.all(dataStreams.map((d) => d.initialize()));
         // The default (reveal-only) unseal scenario. For scenario-specific proving (e.g. ZKEmail),
         // construct the corresponding subclass (nhsdk.ZKEmailUnsealingClient) directly.
-        return new nhsdk.DefaultUnsealingClient(seal, processors, dataStreams, {
+        return new nhsdk.DefaultUnsealingClient(seal, sealProcessorEndpoints(seal), dataStreams, {
             collection: opts.collection,
         });
     }

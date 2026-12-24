@@ -19,8 +19,8 @@ COPY . .
 
 # Build against the copied workspace node_modules, like Dockerfile.datastream. No separate
 # install: the root `npm ci` already hoists @aws-sdk/client-s3, and an `npm install
-# --no-workspaces` here would try to fetch the workspace-only @nihilium/core and
-# @nihilium/registry from npmjs.org (404). packages/registry must be built (dist/ + out/*.json)
+# --no-workspaces` here would try to fetch the workspace-only @nihilium-pq/core and
+# @nihilium-pq/registry from npmjs.org (404). packages/registry must be built (dist/ + out/*.json)
 # before this image: the processor imports it.
 RUN cd apps/processor && npm run build
 

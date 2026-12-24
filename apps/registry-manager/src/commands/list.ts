@@ -1,25 +1,26 @@
 import type { Argv } from "yargs";
-import { Contract, JsonRpcProvider, Wallet, ZeroAddress, isAddress } from "ethers";
+import { Contract, JsonRpcProvider, ZeroAddress, isAddress } from "ethers";
 import {
-  processorRegistryAbi,
+  ProcessorClient,
   datastreamRegistryAbi,
   registryContracts,
-} from "@nihilium/registry";
+} from "@nihilium-pq/registry";
+import type { ProcessorOnChainInfo } from "@nihilium-pq/registry";
 import { getChainId, getRpcUrl } from "../config";
 import {
   printException,
   printInfo,
+  printProcessorListDetails,
   printRegistryStakeList,
   printSpinner,
   type RegistryStakeListRow,
 } from "../ui/output";
 
-type ProcessorInfoTuple = [bigint, bigint, bigint, boolean, [string, string, string, string]];
 type DatastreamInfoTuple = [string, bigint, bigint, bigint, boolean, [string, string, string, string]];
 type PendingRemovalTuple = [bigint, bigint];
 
 export const command = "list";
-export const describe = "List processors and datastreams with stake and window periods";
+export const describe = "List processors and datastreams with stake and window periods, and the processor's hybrid key";
 
 export function builder(yargs: Argv): Argv {
   return yargs.option("all", {
@@ -34,13 +35,15 @@ export async function handler(argv: unknown): Promise<void> {
   const stop = printSpinner("Loading processors and datastreams…");
   try {
     const includeInactive = (argv as { all?: boolean }).all ?? true;
-    const rows = await loadRegistryStakeRows(includeInactive);
+    const { rows, processors } = await loadRegistryStakeRows(includeInactive);
     stop();
     if (rows.length === 0) {
       printInfo("No processors or datastreams found.");
       return;
     }
     printRegistryStakeList(rows);
+    // Slashing, stake hold and hybrid keys do not fit the table: one block per processor.
+    for (const info of processors) printProcessorListDetails(info);
   } catch (e) {
     stop();
     printException(e);
@@ -48,7 +51,9 @@ export async function handler(argv: unknown): Promise<void> {
   }
 }
 
-async function loadRegistryStakeRows(includeInactive: boolean): Promise<RegistryStakeListRow[]> {
+async function loadRegistryStakeRows(
+  includeInactive: boolean
+): Promise<{ rows: RegistryStakeListRow[]; processors: ProcessorOnChainInfo[] }> {
   const chainId = getChainId();
   const rpcUrl = getRpcUrl();
   const provider = new JsonRpcProvider(rpcUrl);
@@ -59,12 +64,14 @@ async function loadRegistryStakeRows(includeInactive: boolean): Promise<Registry
     process.env.DATASTREAM_REGISTRY_ADDRESS ?? registryContracts[chainId]?.datastreamRegistry;
 
   const rows: RegistryStakeListRow[] = [];
+  const processors: ProcessorOnChainInfo[] = [];
   const skipReasons: string[] = [];
 
   if (isAddress(processorAddress) && isHexPrivateKey(process.env.PROCESSOR_PRIVATE_KEY)) {
-    const signer = new Wallet(process.env.PROCESSOR_PRIVATE_KEY!, provider);
-    const processorContract = new Contract(processorAddress, processorRegistryAbi, signer);
-    rows.push(...await loadProcessorRows(processorContract, includeInactive, signer.address));
+    const loaded = await loadProcessorRows(
+      processorAddress, rpcUrl, process.env.PROCESSOR_PRIVATE_KEY, includeInactive);
+    rows.push(...loaded.rows);
+    processors.push(...loaded.processors);
   } else {
     skipReasons.push("processor (set valid PROCESSOR_REGISTRY_ADDRESS and PROCESSOR_PRIVATE_KEY)");
   }
@@ -87,46 +94,49 @@ async function loadRegistryStakeRows(includeInactive: boolean): Promise<Registry
     printInfo(`Skipping ${skipReasons.join(" and ")}.`);
   }
 
-  return rows;
+  return { rows, processors };
 }
 
 async function loadProcessorRows(
-  contract: Contract,
-  includeInactive: boolean,
-  configuredProcessorAddress: string
-): Promise<RegistryStakeListRow[]> {
-  const processors = [configuredProcessorAddress.toLowerCase()];
+  registryAddress: string,
+  rpcUrl: string,
+  processorPrivateKey: string,
+  includeInactive: boolean
+): Promise<{ rows: RegistryStakeListRow[]; processors: ProcessorOnChainInfo[] }> {
+  // The ProcessorRegistry does not enumerate its processors: the configured one is listed.
+  const client = new ProcessorClient({
+    ethPrivateKey:      processorPrivateKey,
+    rpcEndpoint:        rpcUrl,
+    contractAddress:    registryAddress,
+    gracePeriodSeconds: 0,
+    metadata:           { name: "", description: "", url: "", tor: "" },
+  });
+  await client.init();
+  const info = await client.getOnChainInfo();
+  if (!includeInactive && !info.isActive) return { rows: [], processors: [] };
 
   const tokens = [ZeroAddress];
   const rows: RegistryStakeListRow[] = [];
 
-  for (const processor of processors) {
-    const info = await contract.getProcessorInfo(processor) as ProcessorInfoTuple;
-    const [gracePeriodSeconds, pendingGracePeriodSeconds, , active, metadata] = info;
-    if (!includeInactive && !active) continue;
+  for (const token of tokens) {
+    const activeStake = await client.stake.getStake(token);
+    const pending = await client.stake.getPendingRemoval(token);
 
-    for (const token of tokens) {
-      const activeStake = await contract.stakes(processor, token) as bigint;
-      const pending = await contract.pendingRemovals(processor, token) as PendingRemovalTuple;
-      const pendingAmount = pending[0];
-      const withdrawableAt = pending[1] === 0n ? 0n : pending[1] + gracePeriodSeconds;
-
-      rows.push({
-        kind: "Processor",
-        address: processor,
-        name: metadata[0],
-        active,
-        gracePeriodSeconds,
-        pendingGracePeriodSeconds,
-        token,
-        activeStake,
-        pendingRemovalAmount: pendingAmount,
-        withdrawableAt,
-      });
-    }
+    rows.push({
+      kind: "Processor",
+      address: info.address.toLowerCase(),
+      name: info.metadata.name,
+      active: info.isActive,
+      gracePeriodSeconds: info.gracePeriodSeconds,
+      pendingGracePeriodSeconds: info.pendingGracePeriodSeconds,
+      token,
+      activeStake,
+      pendingRemovalAmount: pending?.amount ?? 0n,
+      withdrawableAt: pending?.withdrawableAt ?? 0n,
+    });
   }
 
-  return rows;
+  return { rows, processors: [info] };
 }
 
 function isHexPrivateKey(v: string | undefined): v is string {

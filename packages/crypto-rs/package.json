@@ -1,7 +1,7 @@
 {
-  "name": "@nihilium/crypto-rs",
-  "version": "2.3.0",
-  "description": "Nihilium cryptography (Bandersnatch on BLS12-381 Fr, Poseidon2, Schnorr, exponential ElGamal + BSGS dlog, ECIES, DLEQ, DTE, registry PoK) compiled from Rust to wasm. The default export embeds the wasm (inline.js) and initialises synchronously, in Node and browsers alike.",
+  "name": "@nihilium-pq/crypto-rs",
+  "version": "3.0.0",
+  "description": "Nihilium cryptography on the BLS12-381 scalar field (Poseidon2, hash-tie digest, Groth16 verification, Bandersnatch reference for the circuit library) compiled from Rust to wasm. The default export embeds the wasm (inline.js) and initialises synchronously, in Node and browsers alike.",
   "type": "module",
   "types": "./pkg-web/inline.d.ts",
   "exports": {

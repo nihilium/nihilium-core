@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use alloy_primitives::{B256, FixedBytes, U256};
+use alloy_primitives::{B256, FixedBytes};
 use alloy_sol_types::{SolCall, SolValue, sol};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
@@ -15,7 +15,7 @@ use tee_attest::mock::MockAttester;
 use tee_envelope::payload::codes;
 use tee_envelope::server::{EnvelopeConfig, EnvelopeState};
 use tee_envelope::{AttestationPayload, EnvelopeSigner, ErrorPayload, SignedEnvelope, StatusPayload, verify};
-use tee_evaluator::{ConditionSpec, DoesNotHold, Evaluator, ImageGate, ImageStatus, Outcome, UnavailableReason};
+use tee_evaluator::{ConditionSpec, DoesNotHold, Evaluator, ImageGate, ImageStatus, Outcome, UnavailableReason, PathProof};
 use tee_header::{BlockSel, MockHeaderSource};
 use tee_integration_tests::World;
 use tee_proofdb::HttpRpc;
@@ -131,7 +131,7 @@ impl Harness {
 
     fn gate_rejects(&self) -> Outcome {
         self.app.verifier.evaluate_condition(
-            &ConditionSpec { expected_unseal_root: U256::ZERO, initiator: self.w.from, required_outputs: vec![] },
+            &ConditionSpec { expected_unseal_root: B256::ZERO, path_proof: PathProof::default(), initiator: self.w.from, required_outputs: vec![] },
             &[],
             BlockSel::Finalized,
         )

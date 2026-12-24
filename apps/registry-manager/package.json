@@ -1,11 +1,12 @@
 {
-  "name": "@nihilium/registry-manager",
-  "version": "2.3.0",
+  "name": "@nihilium-pq/registry-manager",
+  "version": "3.0.0",
   "description": "CLI for managing Nihilium processor and datastream registry entries",
   "license": "Apache-2.0",
   "main": "dist/cli.js",
   "bin": {
-    "nihilium-registry": "dist/cli.js",
+    "nihilium-pq-registry-manager": "dist/cli.js",
+    "nihilium-pq-registry": "dist/cli.js",
     "registry-manager": "dist/cli.js"
   },
   "files": [
@@ -26,8 +27,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@nihilium/registry": "../packages/registry",
-    "@nihilium/zkp-circuits": "../packages/zkp-circuits",
+    "@nihilium-pq/registry": "../packages/registry",
     "@types/inquirer": "^8.2.10",
     "@types/node": "^20.17.6",
     "@types/yargs": "^17.0.32",

@@ -1,7 +1,7 @@
 import { expect } from "chai";
 
 import { NihiliumServerPayment } from "../src/server";
-import { NihiliumPaymentProvider, PROCESSOR_TOKEN_PATH } from "@nihilium/core";
+import { NihiliumPaymentProvider, PROCESSOR_TOKEN_PATH } from "@nihilium-pq/core";
 
 const PROCESSOR = "0x" + "ab".repeat(20);
 const REQUEST_ID = "0x" + "cd".repeat(32);

@@ -2,7 +2,7 @@
 
 CLI for managing Nihilium processor and datastream registry entries.
 
-Published to npm as [`nihilium-registry`](https://www.npmjs.com/package/nihilium-registry).
+Published to npm as `@nihilium-pq/registry-manager`; the command is `nihilium-pq-registry` (also `registry-manager`).
 
 ## Install & run (published package)
 
@@ -10,11 +10,11 @@ No clone or build required — with Node.js ≥ 20 installed:
 
 ```bash
 # Run without installing (downloads + caches on first use)
-npx nihilium-registry <command> [options]
+npx @nihilium-pq/registry-manager <command> [options]
 
 # ...or install once, globally
-npm install -g nihilium-registry
-nihilium-registry <command> [options]
+npm install -g @nihilium-pq/registry-manager
+nihilium-pq-registry <command> [options]
 ```
 
 Configuration is read from a `.env` file in the **current working directory**
@@ -22,17 +22,42 @@ Configuration is read from a `.env` file in the **current working directory**
 contains your `.env`:
 
 ```bash
-cp .env.example .env   # then fill it in
-npx nihilium-registry processor status
+npx @nihilium-pq/registry-manager init testnet   # writes .env.example (mode 0600) with fresh key-service secrets
+cp .env.example .env                 # then fill it in
+npx @nihilium-pq/registry-manager processor status
 ```
+
+## What a processor is
+
+A processor is two things, and this CLI manages the on-chain record of both:
+
+- **One staked Ethereum address** (`PROCESSOR_PRIVATE_KEY`). It registers, stakes, and signs
+  the commitment on every package the processor issues.
+- **A key service** with a hybrid verifying key (ECDSA P-521 + ML-DSA-87). The processor node
+  derives the key from `PROCESSOR_SIGNING_SEED` and reports the public half at
+  `<PROCESSOR_URL>/identity`. The registry stores the key's id (`keccak256` of the encoded key)
+  and publishes the key in an event. A second secret, `PROCESSOR_STORAGE_KEY`, wraps the one-time
+  private keys that travel inside sealed packages.
+
+> **Back up `PROCESSOR_STORAGE_KEY`.** If it is lost, every package the processor ever issued
+> is unrecoverable: nothing sealed through it can be unsealed again. There is no recovery, and
+> the key must never be replaced on a processor that has already issued packages.
+
+The CLI never derives the hybrid key itself. It reads it from the running node and registers
+it only if the node reports the address of `PROCESSOR_PRIVATE_KEY` as its `processor_id`, the
+chain of `RPC_URL` as its `chain_id`, and a `hybrid_key_id` that is the hash of its
+`hybrid_verifying_key`. Otherwise it refuses and sends nothing.
+
+A datastream operator is its Ethereum address. It has no separate key.
 
 ## Local development
 
 ```bash
 cd apps/registry-manager
+npm install
+npm run dev -- init testnet   # writes .env.example (mode 0600)
 cp .env.example .env
 # edit .env with your keys and addresses
-npm install
 ```
 
 ## Configuration
@@ -42,18 +67,18 @@ All configuration is via environment variables, loaded from `.env` in the curren
 | Variable | Required | Description |
 |---|---|---|
 | `RPC_URL` | yes | JSON-RPC endpoint (e.g. Arbitrum Sepolia) |
-| `CHAIN_ID` | no | Chain ID, defaults to `421614` (Arbitrum Sepolia) |
-| `PROCESSOR_PRIVATE_KEY` | processor cmds | Ethereum private key for transaction signing |
-| `PROCESSOR_HE_PRIVATE_KEYS` | processor cmds | HE key secret(s) (0x-hex, ≥16 bytes), comma-separated |
-| `PROCESSOR_SIGNING_PRIVATE_KEYS` | processor cmds | Signing key secret(s) (0x-hex, ≥16 bytes), comma-separated |
+| `CHAIN_ID` | no | Chain ID, defaults to `11155111` (Sepolia). Selects the built-in registry addresses |
+| `PROCESSOR_PRIVATE_KEY` | processor cmds | Ethereum private key of the staked identity |
+| `PROCESSOR_CLASS` | optional | Where the hybrid key is held, as the operator states it: `guardian` (default) or `tee` |
+| `PROCESSOR_PLATFORM` | optional | Enclave platform tag for `PROCESSOR_CLASS=tee` (e.g. `tdx`), at most 31 characters |
+| `PROCESSOR_HYBRID_VERIFYING_KEY` | optional | The node's `hybrid_verifying_key` (2725 bytes of hex), used only when `/identity` cannot be reached |
 | `PROCESSOR_REGISTRY_ADDRESS` | processor cmds | Deployed `ProcessorRegistry` contract address |
 | `PROCESSOR_NAME` | optional | Human-readable name shown in the registry |
 | `PROCESSOR_DESCRIPTION` | optional | |
-| `PROCESSOR_URL` | optional | Public HTTPS endpoint |
+| `PROCESSOR_URL` | optional | Public HTTPS endpoint of the node; the hybrid key is read from `<PROCESSOR_URL>/identity` |
 | `PROCESSOR_TOR` | optional | Tor `.onion` endpoint |
 | `PROCESSOR_GRACE_PERIOD_SECONDS` | optional | Seconds between signal and withdraw, default `86400` (1 day) |
-| `DATASTREAM_PRIVATE_KEY` | datastream cmds | |
-| `DATASTREAM_SIGNING_PRIVATE_KEYS` | datastream cmds | Signing key secret(s) (0x-hex, ≥16 bytes), comma-separated |
+| `DATASTREAM_PRIVATE_KEY` | datastream cmds | Ethereum private key of the operator account (the operator's whole identity) |
 | `DATASTREAM_REGISTRY_ADDRESS` | datastream cmds | Deployed `DatastreamRegistry` contract address |
 | `DATASTREAM_CONTRACT_ADDRESS` | datastream register only | Your deployed `IDataStream` contract |
 | `DATASTREAM_NAME` | optional | |
@@ -62,7 +87,16 @@ All configuration is via environment variables, loaded from `.env` in the curren
 | `DATASTREAM_TOR` | optional | |
 | `DATASTREAM_GRACE_PERIOD_SECONDS` | optional | Default `43200` (12 hours) |
 
-`*_REGISTRY_ADDRESS` can be omitted if the chain is listed in `@nihilium/registry`'s built-in address book.
+`*_REGISTRY_ADDRESS` can be omitted if the chain is listed in `@nihilium-pq/registry`'s built-in address book.
+
+The CLI does not read the two key-service secrets. They belong in the `.env` of the
+**processor node** (32 random bytes of hex each, with or without `0x`); `init` and
+`processor keys generate` only create them:
+
+| Variable | Read by | Description |
+|---|---|---|
+| `PROCESSOR_SIGNING_SEED` | processor node | Seed of the hybrid signing key. A new seed is a new key: register it with `processor keys sync` |
+| `PROCESSOR_STORAGE_KEY` | processor node | Wraps the one-time private keys inside sealed packages. **If lost, every package the processor ever issued is unrecoverable** |
 
 ## Running
 
@@ -77,15 +111,15 @@ npm run dev -- processor status
 ### Production (bundled)
 
 `npm run build` uses esbuild to bundle the CLI and its entire dependency graph
-(including the `@nihilium/*` workspace packages) into a single self-contained
+(including the `@nihilium-pq/*` workspace packages) into a single self-contained
 `dist/cli.js` with a `#!/usr/bin/env node` shebang. This is what gets published,
-which is why `npx nihilium-registry` needs no dependency installation.
+which is why `npx @nihilium-pq/registry-manager` needs no dependency installation.
 
 ```bash
 npm run build
 node dist/cli.js <command> [options]
 # or, if installed globally / via `npm link`:
-nihilium-registry <command> [options]
+nihilium-pq-registry <command> [options]
 ```
 
 ### Publishing
@@ -100,38 +134,66 @@ npm publish            # public npm registry
 
 ## Commands
 
+### Setup
+
+```
+init <network> [--output <path>] [--force]
+    Write an example environment file (default .env.example, mode 0600) for a
+    network. PROCESSOR_SIGNING_SEED and PROCESSOR_STORAGE_KEY are generated
+    into the file; they are never printed.
+
+list [--all]
+    List the configured processor and every registered datastream with stake
+    and window periods, followed by the processor's standing: slashed-at,
+    stake hold, current hybrid key and retired keys.
+```
+
 ### Processor
 
 ```
 processor status
-    Show registration status, metadata, and all registered keys.
+    Show registration status (active or not), metadata, slashed-at if the
+    processor was slashed, the stake hold while a case against it is open,
+    the current hybrid key id with its class/platform, retired keys with
+    their retirement time, and stake.
 
 processor register
-    Register this processor and upload all configured keys.
-    Safe to run multiple times — already-registered entries are skipped.
+    Register this processor and the hybrid key its node serves at /identity.
+    Safe to run multiple times — an already-registered processor or key is
+    skipped. The node's identity is checked before anything is sent (see
+    "What a processor is"); on a mismatch the command refuses. If the node
+    cannot be reached and PROCESSOR_HYBRID_VERIFYING_KEY is not set, only the
+    record is registered and the command says the key is still missing.
 
 processor keys list [--all]
-    List active keys. Pass --all to include inactive ones.
+    Show the current hybrid key and compare its id with the hybrid_key_id the
+    node reports at /identity. Pass --all to include retired keys.
+
+processor keys sync
+    Make the hybrid key the node serves at /identity the processor's current
+    key. Same checks as `register`. A new key retires the previous one
+    (prompts for confirmation): packages signed under the old key stay
+    attributable to this processor, but a retired key can never be
+    registered again.
 
 processor keys deactivate <keyId>
-    Permanently deactivate a key (prompts for confirmation).
-    keyId is the 0x-prefixed bytes32 keccak256(keyX, keyY).
+    Retire a hybrid key without replacing it (prompts for confirmation).
+    keyId is the 0x-prefixed bytes32 keccak256 of the encoded hybrid key.
 
-processor keys derive
-    Derive public key coordinates for all keys in PROCESSOR_HE_PRIVATE_KEYS
-    and PROCESSOR_SIGNING_PRIVATE_KEYS without sending a tx.
-    Prints x and y in decimal form, and keyId in 0x-prefixed hex.
+processor keys generate [--only signing-seed|storage-key] [--out <file>]
+    Generate PROCESSOR_SIGNING_SEED and PROCESSOR_STORAGE_KEY (32 random bytes
+    of hex each). Nothing secret is printed — the NAME=value lines are copied
+    straight to your system clipboard so they never reach the terminal,
+    scrollback or shell history. Paste them into the .env of the processor
+    node, start the node, then run `processor register`.
 
-processor keys generate [--count N] [--out <file>]
-    Generate new HE key secret(s) (32 random bytes; the Bandersnatch ElGamal key is derived from it).
-    Only the public x, y and keyId are printed — the private key is copied
-    straight to your system clipboard so it never reaches the terminal,
-    scrollback or shell history. Paste it into PROCESSOR_HE_PRIVATE_KEYS
-    (comma-separated for multiple keys), then run `processor register`.
+    Use --only signing-seed to rotate the signing key and keep the storage
+    key. Do not generate a new storage key for a processor that has issued
+    packages: without the old key they cannot be unsealed.
 
     Clipboard support: wl-copy, xclip or xsel on Linux, pbcopy on macOS,
     clip on Windows/WSL, with an OSC 52 terminal escape as fallback over SSH.
-    On a headless box with none of those, use --out <file> to write the key
+    On a headless box with none of those, use --out <file> to write the lines
     to a 0600 file instead. Nothing is printed if the copy fails.
 
 processor stake list
@@ -153,7 +215,8 @@ processor stake finalize [token]
 
 ### Datastream
 
-Mirrors the processor commands, with one addition:
+Mirrors the processor commands, without `keys` (a datastream operator is its
+Ethereum address and has no key to register), and with one addition:
 
 ```
 datastream register
@@ -170,7 +233,7 @@ The other datastream commands read the operator's contract from the chain and
 do not need DATASTREAM_CONTRACT_ADDRESS. `list` enumerates every registered
 datastream (with its contract) read-only, without DATASTREAM_PRIVATE_KEY.
 
-All other `datastream` subcommands (`status`, `keys list`, `keys deactivate`,
+All other `datastream` subcommands (`status`, `metadata update`,
 `stake list/add/signal/finalize`) work identically to their processor counterparts.
 
 ## Typical workflows
@@ -178,21 +241,27 @@ All other `datastream` subcommands (`status`, `keys list`, `keys deactivate`,
 ### First-time registration
 
 ```bash
-# 1. Fill in .env
-# 2. Register and upload all keys in one shot
+# 1. Create the environment file; it holds fresh key-service secrets
+npm run dev -- init testnet && cp .env.example .env
+# 2. Fill in PROCESSOR_PRIVATE_KEY, PROCESSOR_URL, ...; back up PROCESSOR_STORAGE_KEY
+# 3. Start the processor node with the same PROCESSOR_PRIVATE_KEY,
+#    PROCESSOR_SIGNING_SEED and PROCESSOR_STORAGE_KEY, reachable at PROCESSOR_URL
+# 4. Register the processor and the hybrid key the node serves
 npm run dev -- processor register
-# 3. Verify
+# 5. Verify
 npm run dev -- processor status
+npm run dev -- processor keys list
 ```
 
-### Rotating a signing key
+### Rotating the hybrid signing key
 
 ```bash
-# Deactivate the old key (you'll need its keyId from `keys list`)
-npm run dev -- processor keys deactivate 0xabc...
+# New seed only: the storage key stays (see the warning above)
+npm run dev -- processor keys generate --only signing-seed
 
-# Add a new private key to PROCESSOR_SIGNING_PRIVATE_KEYS, then re-run register
-npm run dev -- processor register
+# Paste the PROCESSOR_SIGNING_SEED line into the node's .env and restart the node,
+# then register the key it now serves. The previous key is retired.
+npm run dev -- processor keys sync
 ```
 
 ### Staking

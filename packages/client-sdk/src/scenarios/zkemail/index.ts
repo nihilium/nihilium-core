@@ -1,6 +1,6 @@
 /**
  * The ZKEmail scenario: seal a value behind a recovery-email condition, recover it by replying to that
- * email. Published as `@nihilium/client-sdk/scenarios/zkemail`.
+ * email. Published as `@nihilium-pq/client-sdk/scenarios/zkemail`.
  *
  * This barrel is the scenario's whole public surface. The package root re-exports it verbatim for
  * compatibility, and `subpaths.cjs` lists these same names to generate the published subpath facade —

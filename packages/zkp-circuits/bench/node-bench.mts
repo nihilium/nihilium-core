@@ -5,10 +5,10 @@
  * Run: node bench/node-bench.mts        (cwd: packages/zkp-circuits; Node >= 23.6 for .mts)
  * Prereq: scripts/build_circuit.sh <circuit>, npx ts-node bench/gen-fixtures.ts, and in packages/groth16-ark
  *         npm run build:node && npm run build:native && npm run build:native-mt
- * Env: BENCH_ITERS (10), BENCH_CIRCUITS ("hash_tie,opening_proof"), BENCH_THREADS (all cores),
+ * Env: BENCH_ITERS (10), BENCH_CIRCUITS ("hash_tie"), BENCH_THREADS (all cores),
  *      BENCH_VARIANTS ("ark-wasm-st,ark-native-st,ark-native-mt")
  *
- * Note: JS variants time witness + proof (circom witness wasm, ~200 ms for opening_proof);
+ * Note: JS variants time witness + proof (circom witness wasm);
  * the native variants prove from a precomputed .wtns, so they time the proof only.
  */
 import { spawn } from "node:child_process";
@@ -23,7 +23,7 @@ const arkDir = path.join(here, "..", "..", "groth16-ark");
 const repoRoot = path.join(here, "..", "..", "..");
 const ITERS = Number(process.env.BENCH_ITERS ?? 10);
 const THREADS = Number(process.env.BENCH_THREADS ?? os.availableParallelism());
-const CIRCUITS = (process.env.BENCH_CIRCUITS ?? "hash_tie,opening_proof").split(",");
+const CIRCUITS = (process.env.BENCH_CIRCUITS ?? "hash_tie").split(",");
 const VARIANTS = (process.env.BENCH_VARIANTS ?? "ark-wasm-st,ark-native-st,ark-native-mt").split(",");
 const LABELS: Record<string, string> = {
     "ark-wasm-st": "arkworks wasm  1 thread",

@@ -5,13 +5,12 @@
     "Nihilium Team"
   ],
   "description": "arkworks Groth16 toolchain on BLS12-381 for circom circuits: r1cs import, setup, proving, verification, EIP-2537 proof codec, Solidity verifier generation",
-  "version": "2.3.0",
+  "version": "3.0.0",
   "license": "MIT",
   "files": [
     "groth16_ark_bg.wasm",
     "groth16_ark.js",
-    "groth16_ark.d.ts",
-    "LICENSE-ark-circom-MIT"
+    "groth16_ark.d.ts"
   ],
   "main": "groth16_ark.js",
   "types": "groth16_ark.d.ts",

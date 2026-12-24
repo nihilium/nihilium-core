@@ -3,7 +3,7 @@ import wasm from 'vite-plugin-wasm';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 
 // This package is the protocol's only public browser surface. It must be installable
-// standalone: @nihilium/core and @nihilium/zkp-circuits are inlined here (they are
+// standalone: @nihilium-pq/core and @nihilium-pq/zkp-circuits are inlined here (they are
 // unpublished internals), so nothing in dist/ may reference them at runtime OR in the
 // type declarations. This config emits the JS bundle only; the self-contained .d.ts is
 // produced separately by rollup.dts.config.mjs (rollup-plugin-dts), because that tool
@@ -26,7 +26,7 @@ export default defineConfig({
     esbuildOptions: { target: 'esnext' },
   },
   resolve: {
-    // 'browser' first: @nihilium/core must resolve to its browser entry, whose
+    // 'browser' first: @nihilium-pq/core must resolve to its browser entry, whose
     // Processor/DataStream/Persistence are stubs and whose native dlog-solver-rs
     // addon is absent.
     conditions: ['browser', 'import', 'module', 'default'],
@@ -44,10 +44,10 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       // Everything is inlined for a standalone tarball except the declared runtime deps below.
-      // @nihilium/groth16-ark (the arkworks prover glue; its wasm comes from IPFS) stays external
+      // @nihilium-pq/groth16-ark (the arkworks prover glue; its wasm comes from IPFS) stays external
       // too: its multi-thread glue spawns a worker via new URL(..., import.meta.url), which only
       // the consuming app's bundler can resolve -- once bundled here, the reference is unusable.
-      external: ['@zkpassport/utils', /^@nihilium\/groth16-ark(\/|$)/],
+      external: ['@zkpassport/utils', /^@nihilium-pq\/groth16-ark(\/|$)/],
     },
     chunkSizeWarningLimit: 100000,
   },

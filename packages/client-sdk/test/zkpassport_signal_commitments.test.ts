@@ -9,7 +9,7 @@ import type { SignalCommitmentRequest } from "../src/zkpassport";
 
 // @zkpassport/utils is ESM-only; this suite runs under ts-node in CJS, where a static import of it
 // fails at require time. The SDK source reaches it through the bundler, so only the tests need the
-// dynamic form -- the same shape this file already uses for @nihilium/core.
+// dynamic form -- the same shape this file already uses for @nihilium-pq/core.
 const zkpUtils = () => import("@zkpassport/utils");
 
 const BIRTHDATE: SignalCommitmentRequest = {
@@ -42,7 +42,7 @@ describe("zkpassport signal commitments", () => {
         const commitments = await generateSignalCommitments(REQUEST);
         const fromHelper = getMerkleCommitment(commitments).root;
 
-        const nhsdk = await import("@nihilium/core");
+        const nhsdk = await import("@nihilium-pq/core");
         const fromLeaves = nhsdk.utils
             .createKeccakMerkelTreeSync(SIGNAL_TREE_DEPTH, getSignalLeaves(commitments)).root;
 
@@ -130,7 +130,7 @@ describe("zkpassport signal commitments", () => {
 
         it("builds a root core can rebuild from the leaves", async () => {
             const commitments = await generateSignalCommitments(BIRTHDATE);
-            const nhsdk = await import("@nihilium/core");
+            const nhsdk = await import("@nihilium-pq/core");
             assert.equal(
                 getMerkleCommitment(commitments).root,
                 nhsdk.utils.createKeccakMerkelTreeSync(SIGNAL_TREE_DEPTH, getSignalLeaves(commitments)).root);

@@ -1,14 +1,14 @@
 import express from 'express';
 import cors from 'cors';
-import {  NETWORK_IDS, deployedProtocolContracts, DataStream, Persistence, createRpcProvider, parseRpcEndpoints } from '@nihilium/core';
+import {  NETWORK_IDS, deployedProtocolContracts, DataStream, Persistence, createRpcProvider, parseRpcEndpoints } from '@nihilium-pq/core';
 //import { Processor, deployedProtocolContracts, NETWORK_IDS, DataStream, Persistence } from '../../../packages/privacy-lib/src/index';
-// import { EVMDataStreamNonZK} from '@nihilium/core/src/lib/data_stream/EVMDataStreamNonZK';
-// import { DataStreamFilePersistence } from '@nihilium/core/src/lib/persistence/DataStreamFilePersistence';
+// import { EVMDataStreamNonZK} from '@nihilium-pq/core/src/lib/data_stream/EVMDataStreamNonZK';
+// import { DataStreamFilePersistence } from '@nihilium-pq/core/src/lib/persistence/DataStreamFilePersistence';
 import { ethers } from 'ethers';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import 'dotenv/config'; 
-import { utils } from '@nihilium/core';
+import { utils } from '@nihilium-pq/core';
 import dotenv from 'dotenv';
 
 dotenv.config();

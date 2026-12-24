@@ -29,6 +29,7 @@ import {
   Wallet,
   getAddress,
 } from "ethers";
+import { rpcProvider } from "./provider";
 import { conditionVerifierRegistryAbi } from "./abis";
 import { waitForState } from "./wait";
 
@@ -99,7 +100,7 @@ export class ConditionVerifierClient {
   private readonly wallet?: Wallet;
 
   constructor(config: ConditionVerifierClientConfig) {
-    const provider = config.provider ?? (config.rpcEndpoint ? new JsonRpcProvider(config.rpcEndpoint) : undefined);
+    const provider = config.provider ?? (config.rpcEndpoint ? rpcProvider(config.rpcEndpoint) : undefined);
     if (!provider) throw new Error("ConditionVerifierClient: rpcEndpoint or provider is required");
     this.provider = provider;
     if (config.ethPrivateKey) this.wallet = new Wallet(config.ethPrivateKey, provider);

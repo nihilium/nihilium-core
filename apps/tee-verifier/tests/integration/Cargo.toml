@@ -28,3 +28,4 @@ axum.workspace = true
 tokio.workspace = true
 tower.workspace = true
 proptest = "1"
+nihilium-seal = { path = "../../crates/seal-crypto", features = ["test-util"] }
