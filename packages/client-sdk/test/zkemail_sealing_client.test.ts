@@ -79,6 +79,21 @@ describe("ZKEmailSealingClient wiring", () => {
             expect(moduleNames).to.deep.equal(["UnsealOpeningModule", "HashTieModule", "ZKEmailModule"]);
         });
 
+        it("is protected against replay: the email approves a hash that is tied to the requester's reply key", () => {
+            // A relay or a processor's operator that sees an unseal request must not be able to
+            // resend it with a reply key of its own. Here that takes the hash-tie preimage.
+            const template = ZKEmailSealingClient.buildTemplate({ network: NETWORK });
+            const tie = template.compiled_collection.collection_export.edges
+                .find((e: any) => e.to_node_id === "HashTieModule_1");
+            expect(tie.mapping).to.deep.equal(["bound_reveal_value", "tied_value"]);
+            expect(template.allPathsReplayProtected()).to.equal(true);
+            expect(template.replayProtection()).to.have.length(1);
+            expect(template.replayProtection()[0].by).to.deep.equal(["ZKEmailModule_2"]);
+            // what a user interface reads from a stored seal
+            const stored = JSON.parse(JSON.stringify(template.export_compiled_to_json()));
+            expect(nhsdk.allPathsReplayProtected(stored)).to.equal(true);
+        });
+
         it("registers the datastream the opening proof is validated against", () => {
             // The editor export carries no data stream; without one the compiled template declares no
             // datastream input and unsealing later dereferences a stream that was never mapped.

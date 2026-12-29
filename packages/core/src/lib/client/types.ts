@@ -1,3 +1,4 @@
+import type { PathReplayProtection } from "../unseal_conditions/collections/types";
 import { NihiliumSeal, SealResponse, SingleSealStoragePackage, VaultPublicKey } from "../../types/protocol/common";
 import { ModuleProof } from "../unseal_conditions/modules";
 
@@ -61,6 +62,21 @@ export type SealProgressEvent = {
     total: number;
     /** How many qualifying subsets the access structure lists. Set on Encrypting. */
     subsets?: number;
+};
+
+/**
+ * Something a user should know before a seal is made, but that does not stop it. Today there is
+ * one kind: a condition path that can be replayed.
+ */
+export type SealWarning = {
+    kind: "replay_unprotected";
+    /**
+     * The processors whose packages are bound to these paths: every processor for the shared
+     * template, one for a per-processor template.
+     */
+    processor_indices: number[];
+    /** The paths that are not protected, each with the reason to show. */
+    paths: PathReplayProtection[];
 };
 
 export type ProcessorSealRecord = {
@@ -155,6 +171,13 @@ export type SerializedUnsealingState = {
     // Whether the reveal values have been re-batched already; bounds the automatic re-batch to one
     // attempt per unseal.
     republished?: boolean;
+    // The reply key of this unseal session, drawn once and used with every processor: public half
+    // (1701 bytes, hex) and private half (130 bytes, hex). Every condition path of the session is
+    // proven for this key, and processors release only to it, so it has to survive a resume: with
+    // another key the shared proofs below would no longer verify. The private half only decrypts
+    // the replies of this session.
+    reply_key?: string;
+    reply_secret?: string;
     per_processor: ProcessorUnsealRecord[];
     // Shared (produced-once) module proofs, reused across every processor that has the same condition
     // template: keyed by template id, then module_id. Persisted so a crash never re-runs an expensive

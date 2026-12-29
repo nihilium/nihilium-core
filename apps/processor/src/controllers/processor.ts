@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { Processor, types } from '@nihilium-pq/core';
+import { Processor, isPublicRequest, types } from '@nihilium-pq/core';
 import { buildEvidenceMeta } from '../evidence/helpers';
 import { QuorumNotMetError, EvidenceStoreError } from '../evidence';
 
@@ -79,11 +79,33 @@ export const request_seal = async (req: Request, res: Response): Promise<void> =
  * stored request is the operator's defence if the release is later challenged as early: it shows
  * the conditions that held. A release without a stored request must not happen, so a failed write
  * stops here with 503 and nothing is released. Released keys are never stored.
+ *
+ * The keys are released only to the reply key of the request, and only if the request's condition
+ * path was proven for that key: `verify_unseal_request` refuses a path that names another one. So
+ * a request that this service, or anyone in front of it, has seen cannot be sent again with a
+ * reply key of their own, as long as its path has a step only its requester could produce.
+ *
+ * A request without a reply key asks for a release in the clear. That is answered on-chain, in a
+ * forced execution (`Processor.release_for_chain`), never over this endpoint.
  */
 export const request_unseal = async (req: Request, res: Response): Promise<void> => {
   const processor: Processor = req.app.locals.processor;
   const evidenceStore = req.app.locals.evidenceStore;
   const data: UnsealRequest = req.body;
+  let inClear: boolean;
+  try {
+    inClear = isPublicRequest(data);
+  } catch {
+    res.status(400).json({ error: 'unseal_request_refused', message: 'The reply key is not valid hex' });
+    return;
+  }
+  if (inClear) {
+    res.status(400).json({
+      error: 'unseal_request_refused',
+      message: 'A request for a release in the clear is answered on-chain, in a forced execution, not here',
+    });
+    return;
+  }
   let request_hash: string;
   try {
     request_hash = await processor.verify_unseal_request(data);

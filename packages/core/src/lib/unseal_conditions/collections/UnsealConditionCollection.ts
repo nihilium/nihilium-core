@@ -1,4 +1,4 @@
-import { CollectionNode, CollectionEdge, ChangedType, ChangedCallback, CollectionEdgeInput, import_collectionnode_from_json, import_collectionedge_from_json, CompiledCollectionExport, RequiredUserInput, CollectionDataStream, DataStreamInput, AddressMapWithDefault, AddressMap } from "./types";
+import { CollectionNode, CollectionEdge, ChangedType, ChangedCallback, CollectionEdgeInput, import_collectionnode_from_json, import_collectionedge_from_json, CompiledCollectionExport, RequiredUserInput, CollectionDataStream, DataStreamInput, AddressMapWithDefault, AddressMap, PathReplayProtection } from "./types";
 import { ProofLibraryType } from "../proofs";
 import { CompiledModule, ModuleLibraryType, UnsealConditionModule } from "../modules";
 import { ACTION_STATIC_INPUT_FROM_USER, ProvingState } from "../ChainedProof";
@@ -478,10 +478,129 @@ It then returns the list
         return code
         
     }
+    /**
+     * The node whose module produces the request-scoped values: the opening module, which is the
+     * first node of every path.
+     */
+    private requestSourceNode(): CollectionNode | undefined {
+        return Object.values(this.nodes).find((node) =>
+            Object.values(node.get_outputs()).some((output) => output.request_scoped === true));
+    }
+
+    /**
+     * Wires every request-scoped input that the collection leaves unwired to the opening module's
+     * output of that name (`IO.request_input`). This is what makes binding to the requester's key
+     * the default: a module that declares such an input gets it without the collection's author
+     * adding an edge. An input that already has an edge is left alone.
+     *
+     * The edges are real edges of the collection, so they show in an editor, are exported, and are
+     * what proof production and `replayProtection` read. Called by `createTemplate`; idempotent.
+     *
+     * @returns the edges that were added
+     */
+    wireRequestInputs(): CollectionEdge[] {
+        const source = this.requestSourceNode();
+        if (!source) return [];
+        const added: CollectionEdge[] = [];
+        for (const node of Object.values(this.nodes)) {
+            if (node.node_id === source.node_id) continue;
+            for (const [input_key, input] of Object.entries(node.module.getUserInputs())) {
+                if (!input.request_input || input.user_input !== false) continue;
+                if (this.getEdgesToNode(node.node_id).some((edge) => edge.mapping[1] === input_key)) continue;
+                if (source.get_outputs()[input.request_input]?.request_scoped !== true) continue;
+                const mapping: [string, string] = [input.request_input, input_key];
+                if (!this.validate_edge(source.node_id, node.node_id, mapping, CollectionEdgeInput.signal_pass)) continue;
+                const edge = new CollectionEdge(source, node, mapping, CollectionEdgeInput.signal_pass);
+                this.edges[edge.edge_id] = edge;
+                added.push(edge);
+            }
+        }
+        if (added.length > 0) {
+            this.changed_callback({ action: ChangedType.added, edges: added });
+        }
+        return added;
+    }
+
+    /**
+     * For every path of the collection: can someone who has seen an unseal request for it resend
+     * its proofs with a reply key of their own?
+     *
+     * A path is protected when a module that `authenticates` (see `ReplayProtection`) has one of
+     * its bound inputs fed by a request-scoped value, directly from the opening module or through
+     * modules that `transfer` a binding, and the inputs that name who is authenticated are fixed
+     * at sealing. Modules at which the path forks do not count: their proof is required to fail.
+     *
+     * This reads the modules' own declarations. It does not prove anything about a module.
+     * Call `wireRequestInputs` first (as `createTemplate` does) to see the default wiring.
+     */
+    replayProtection(): PathReplayProtection[] {
+        const names: { [index: number]: string } = {};
+        for (const [name, index] of Object.entries(this.named_forks)) names[index] = name;
+
+        return this.fork_list.map((fork_id, path_index) => {
+            const { nodes: sorted_nodes, forking } = this.all_nodes_for_fork(fork_id);
+            // "node_id:output" of every output that carries a value bound to the requester's key
+            const bound = new Set<string>();
+            const by: string[] = [];
+            const unbound: string[] = [];
+            const unfixed: string[] = [];
+
+            for (const node_id of sorted_nodes) {
+                const node = this.nodes[node_id];
+                for (const [output_key, output] of Object.entries(node.get_outputs())) {
+                    if (output.request_scoped === true) bound.add(node_id + ":" + output_key);
+                }
+                const rp = node.module.replay_protection;
+                if (rp.kind === "none" || forking.includes(node_id)) continue;
+
+                const edges = this.getEdgesToNode(node_id).filter((edge) => edge.input_type === CollectionEdgeInput.signal_pass);
+                const isBound = (input: string) => edges.some((edge) =>
+                    edge.mapping[1] === input && bound.has(edge.from?.node_id + ":" + edge.mapping[0]));
+                if (!rp.inputs.some(isBound)) {
+                    if (rp.kind === "authenticates") unbound.push(node_id);
+                    continue;
+                }
+                if (rp.kind === "transfers") {
+                    for (const output_key of rp.outputs) bound.add(node_id + ":" + output_key);
+                    continue;
+                }
+                // Fixed at sealing: a user input that no other module feeds.
+                const inputs = node.module.getUserInputs();
+                const loose = (rp.fixed_inputs ?? []).filter((input) =>
+                    inputs[input]?.user_input !== true || edges.some((edge) => edge.mapping[1] === input));
+                if (loose.length > 0) {
+                    unfixed.push(node_id + " (" + loose.join(", ") + ")");
+                    continue;
+                }
+                by.push(node_id);
+            }
+
+            let reason: string;
+            if (by.length > 0) {
+                reason = "Only the requester can use this path: " + by.join(", ")
+                    + (by.length === 1 ? " is" : " are") + " bound to the requester's key.";
+            } else if (unfixed.length > 0) {
+                reason = "Not protected against replay: " + unfixed.join(", ")
+                    + " authenticates whoever its inputs name, and those are not fixed at sealing.";
+            } else if (unbound.length > 0) {
+                reason = "Not protected against replay: " + unbound.join(", ")
+                    + (unbound.length === 1 ? " is" : " are") + " not bound to the requester's key.";
+            } else {
+                reason = "Not protected against replay: every step on this path can be redone by anyone "
+                    + "who has seen a request, so a relay or a processor's operator can obtain the keys too.";
+            }
+            const entry: PathReplayProtection = { path_index, protected: by.length > 0, by, reason };
+            if (names[path_index] !== undefined) entry.path_name = names[path_index];
+            return entry;
+        });
+    }
+
     createTemplate(address_map: AddressMap): UnsealConditionTemplate {
         if(this.fork_list.length > 1 && !this.all_forks_named()) {
             throw new Error("All forks must be named, format is named_forks: {[fork_name: fork_nr]}");
         }
+        // Before anything is compiled or exported, so the edges are part of both.
+        this.wireRequestInputs();
         var compiled_modules: CompiledModule[][] = [];
         var user_inputs: RequiredUserInput[][] = [];
         var data_stream_inputs: DataStreamInput[][] = [];
@@ -503,6 +622,7 @@ It then returns the list
             data_stream_inputs: data_stream_inputs,
             collection_id: this.getCollectionId(),
             collection_export: this.export_to_json(),
+            replay_protection: this.replayProtection(),
            });
            return toReturn;
     }

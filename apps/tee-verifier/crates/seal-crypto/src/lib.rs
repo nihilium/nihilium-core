@@ -10,6 +10,7 @@
 //! | Check a package | client | [`verify_package`] |
 //! | Encrypt to an access structure | client | [`seal_encrypt`] |
 //! | Match a request to a package | processor | [`ProcessorKeys::open_request`] |
+//! | Tie the path to the requester's key | processor | [`OpenedRequest::opening_inputs`] |
 //! | Release the one-time keys | processor | [`OpenedRequest::release`] |
 //! | Open and check a release | client | [`open_reply`], [`ReleasedKeys::check`] |
 //! | Recover the vault seed | client | [`recover_vault_seed`] |
@@ -48,7 +49,10 @@ pub const KEM_CT_LEN: usize = 1568;
 pub const KEM_SEED_LEN: usize = 64;
 
 pub use client::{open_reply, recover_vault_seed, reply_keygen, seal_encrypt, KeyCheck, ReleasedKeys, SealCiphertext};
-pub use commit::{Commitments, Openings};
+pub use commit::{
+    bound_metadata_root_hash, bound_reveal_value, opening_inputs, requester_public, Commitments, Openings, Requester,
+    OPENING_INPUTS,
+};
 pub use encoding::{PackageBody, BODY_LEN, VERSION};
 pub use error::{Error, Result};
 pub use hybrid_kem::{HybridPublic, HybridSecret};

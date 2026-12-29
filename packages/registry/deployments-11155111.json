@@ -1,9 +1,9 @@
 {
   "ProcessorRegistry": {
-    "address": "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+    "address": "0x766C98e6134fdF99113a108594D7a5C2aba53718",
     "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
-    "tx": "0x90866622f1e40ffcd0fe3440b4c654fa066b28c8b9059954cb8e75cd94d27b06",
-    "block": 12403296,
+    "tx": "0xf357306269ac551d1fa5fa9c6d9a34a02c8a2c950ae5306685cb1d77a8c7b07e",
+    "block": 12438845,
     "gasUsed": "17028045",
     "codehash": "0xc03d9038019f99166010b5260c2c0961eeddbe3b767c5888e8c976695ce2b16b",
     "constructorArgs": [
@@ -11,37 +11,37 @@
       "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
       "0xAAEbb19b04915edA251c9F071d89386dF08F5208"
     ],
-    "slashingAuthority": "0xb9b568341B9e035BB12CD385F203e1a8f4dA6141",
-    "setSlashingAuthorityTx": "0xf4b48fe3a57359adc53b7287b73931be8a972e0f399f9bf833f8f60276f0d32d",
+    "slashingAuthority": "0xA0456eAcCB5F835cF6C7dbEb7D6d5E642ea9bc3A",
+    "setSlashingAuthorityTx": "0xde66b91485205c9956dc00116e270ba6713448a208c390acd9664f37f76bdb6f",
     "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
-    "committeeTransferTx": "0xa3336829581551138cc372a9dc5cb50340cba41d18fe8b75eb91198b2fcb4f67",
+    "committeeTransferTx": "0x40a83ff9f8ad44778fbac303852cb2f7880f8406e7084f7b202a6de5529be2c3",
     "rewardRecipient": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
-    "note": "Deployed with script/deploy.ts (ethers, gas limit = node estimate + 20%) from an uncommitted tree of branch nihilium-pq. The deployer holds no role. Verified on Etherscan."
+    "note": "Deployed 2026-12-29 with script/deploy.ts (ethers, gas limit = node estimate + 20%), REUSE of the key checks and the datastream registry. Replaces the deployment of 2026-12-24 after the opening step gained the requester key hash (10 public inputs); see `superseded`. Verified on Etherscan."
   },
   "SlashingAuthority": {
-    "address": "0xb9b568341B9e035BB12CD385F203e1a8f4dA6141",
+    "address": "0xA0456eAcCB5F835cF6C7dbEb7D6d5E642ea9bc3A",
     "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
-    "tx": "0xe08dd5fc6403fc6963a57932f6e6f3aa1275b3f404909c45db1e6518a0cce6d1",
-    "block": 12403298,
-    "gasUsed": "27536196",
-    "codehash": "0x5877ab1d44d9c10137002a9d685f0eb3c013d3fde4de885bedf9ff88130d367f",
+    "tx": "0xfa143d13fc6114842bcb4dda203304ba7345f50bdd4d075002bed0fa24ddde82",
+    "block": 12438846,
+    "gasUsed": "28051192",
+    "codehash": "0xad180a1d0b3ba93a561f1dd3954ac29ae28508f3ee96a912d6c0a169c9c42531",
     "constructorArgs": [
       "0x0858B09B9Ca5824185a35b9Ce3a18f49fA077e7e",
-      "0x8b41fB54555038262B097F38657B9f5688D223bE",
+      "0x52D370b5c473063B9A07c6e48a177b27166E3F13",
       "0xf9481Ea865977c3de8107dAA448Db80C9E5dBc45",
-      "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+      "0x766C98e6134fdF99113a108594D7a5C2aba53718",
       "0xE0F55DBEFA30b197Db0Fa1625481d078395601D3",
       "0xa50609ecD6b6348681EBf67f9e6CFaD32FA350ba",
       "86400",
       "10000000000000000",
       "10000000000000000"
     ],
-    "note": "Deployed with script/deploy.ts (ethers, gas limit = node estimate + 20%) from an uncommitted tree of branch nihilium-pq. The deployer holds no role. Verified on Etherscan.",
+    "note": "Deployed 2026-12-29 with script/deploy.ts (ethers, gas limit = node estimate + 20%), REUSE of the key checks and the datastream registry. Replaces the deployment of 2026-12-24 after the opening step gained the requester key hash (10 public inputs); see `superseded`. A forced execution needs a path proven for a release in the clear. Verified on Etherscan.",
     "parameters": {
       "chainedProofV2": "0x0858B09B9Ca5824185a35b9Ce3a18f49fA077e7e",
-      "openingVerifier": "0x8b41fB54555038262B097F38657B9f5688D223bE",
+      "openingVerifier": "0x52D370b5c473063B9A07c6e48a177b27166E3F13",
       "conditionVerifierRegistry": "0xf9481Ea865977c3de8107dAA448Db80C9E5dBc45",
-      "processorRegistry": "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+      "processorRegistry": "0x766C98e6134fdF99113a108594D7a5C2aba53718",
       "p521KeyCheck": "0xE0F55DBEFA30b197Db0Fa1625481d078395601D3",
       "mlkem1024KeyCheck": "0xa50609ecD6b6348681EBf67f9e6CFaD32FA350ba",
       "responseWindowSeconds": 86400,
@@ -134,5 +134,63 @@
       "rewardRecipient": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
       "slashingAuthority": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094"
     }
-  }
+  },
+  "superseded": [
+    {
+      "name": "ProcessorRegistry",
+      "address": "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+      "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+      "tx": "0x90866622f1e40ffcd0fe3440b4c654fa066b28c8b9059954cb8e75cd94d27b06",
+      "block": 12403296,
+      "gasUsed": "17028045",
+      "codehash": "0xc03d9038019f99166010b5260c2c0961eeddbe3b767c5888e8c976695ce2b16b",
+      "constructorArgs": [
+        "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+        "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+        "0xAAEbb19b04915edA251c9F071d89386dF08F5208"
+      ],
+      "slashingAuthority": "0xb9b568341B9e035BB12CD385F203e1a8f4dA6141",
+      "setSlashingAuthorityTx": "0xf4b48fe3a57359adc53b7287b73931be8a972e0f399f9bf833f8f60276f0d32d",
+      "committee": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "committeeTransferTx": "0xa3336829581551138cc372a9dc5cb50340cba41d18fe8b75eb91198b2fcb4f67",
+      "rewardRecipient": "0x15c0125cA894Fd8d7e466fB5cB6142AE51579094",
+      "note": "Deployed with script/deploy.ts (ethers, gas limit = node estimate + 20%) from an uncommitted tree of branch nihilium-pq. The deployer holds no role. Verified on Etherscan.",
+      "supersededOn": "2026-12-29",
+      "reason": "Bound to the opening verifier with 7 public inputs (0x8b41fB54555038262B097F38657B9f5688D223bE). Still on chain; never had a processor registered."
+    },
+    {
+      "name": "SlashingAuthority",
+      "address": "0xb9b568341B9e035BB12CD385F203e1a8f4dA6141",
+      "deployer": "0xAAEbb19b04915edA251c9F071d89386dF08F5208",
+      "tx": "0xe08dd5fc6403fc6963a57932f6e6f3aa1275b3f404909c45db1e6518a0cce6d1",
+      "block": 12403298,
+      "gasUsed": "27536196",
+      "codehash": "0x5877ab1d44d9c10137002a9d685f0eb3c013d3fde4de885bedf9ff88130d367f",
+      "constructorArgs": [
+        "0x0858B09B9Ca5824185a35b9Ce3a18f49fA077e7e",
+        "0x8b41fB54555038262B097F38657B9f5688D223bE",
+        "0xf9481Ea865977c3de8107dAA448Db80C9E5dBc45",
+        "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+        "0xE0F55DBEFA30b197Db0Fa1625481d078395601D3",
+        "0xa50609ecD6b6348681EBf67f9e6CFaD32FA350ba",
+        "86400",
+        "10000000000000000",
+        "10000000000000000"
+      ],
+      "note": "Deployed with script/deploy.ts (ethers, gas limit = node estimate + 20%) from an uncommitted tree of branch nihilium-pq. The deployer holds no role. Verified on Etherscan.",
+      "parameters": {
+        "chainedProofV2": "0x0858B09B9Ca5824185a35b9Ce3a18f49fA077e7e",
+        "openingVerifier": "0x8b41fB54555038262B097F38657B9f5688D223bE",
+        "conditionVerifierRegistry": "0xf9481Ea865977c3de8107dAA448Db80C9E5dBc45",
+        "processorRegistry": "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+        "p521KeyCheck": "0xE0F55DBEFA30b197Db0Fa1625481d078395601D3",
+        "mlkem1024KeyCheck": "0xa50609ecD6b6348681EBf67f9e6CFaD32FA350ba",
+        "responseWindowSeconds": 86400,
+        "earlyReleaseBondWei": "10000000000000000",
+        "forcedExecutionBondWei": "10000000000000000"
+      },
+      "supersededOn": "2026-12-29",
+      "reason": "Bound to the opening verifier with 7 public inputs (0x8b41fB54555038262B097F38657B9f5688D223bE). Still on chain; never had a processor registered."
+    }
+  ]
 }

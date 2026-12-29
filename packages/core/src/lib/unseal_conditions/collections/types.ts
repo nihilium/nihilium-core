@@ -267,6 +267,24 @@ export type DataStreamInput = {
     
 }
 
+/**
+ * Whether one condition path can be replayed for another reply key by someone who has seen an
+ * unseal request for it. Computed from the modules' `replay_protection` declarations
+ * (`UnsealConditionCollection.replayProtection`).
+ */
+export type PathReplayProtection = {
+    /** Index of the path, as in `unseal_proof_actions` and `compiled_modules`. */
+    path_index: number;
+    /** The path's fork name, when the collection names its forks. */
+    path_name?: string;
+    /** True when a step on this path only verifies for the requester's key and cannot be redone by someone else. */
+    protected: boolean;
+    /** The modules (node ids) that give the protection. Empty when `protected` is false. */
+    by: string[];
+    /** One sentence for a user interface: why the path is, or is not, protected. */
+    reason: string;
+}
+
 export type CompiledCollectionExport = {
     // 256 bits, a 1 represents a proof must be true, a 0 represents a proof must be false
     named_forks: {[key: string]: number};
@@ -275,6 +293,23 @@ export type CompiledCollectionExport = {
     data_stream_inputs: DataStreamInput[][];
     collection_id: string;
     collection_export: any;
+    /** One entry per path, in path order. Absent in templates made before this existed. */
+    replay_protection?: PathReplayProtection[];
+}
+
+/** The replay protection of every path of a compiled template or its export; empty when it was never computed. */
+export function templateReplayProtection(template: { compiled_collection?: CompiledCollectionExport }): PathReplayProtection[] {
+    return template.compiled_collection?.replay_protection ?? [];
+}
+
+/**
+ * True only when every path of the template is protected against replay. A template with no
+ * recorded analysis counts as unprotected. Meant for a user interface that warns before sealing.
+ */
+export function allPathsReplayProtected(template: { compiled_collection?: CompiledCollectionExport }): boolean {
+    const paths = templateReplayProtection(template);
+    const expected = template.compiled_collection?.compiled_modules?.length ?? 0;
+    return paths.length > 0 && paths.length === expected && paths.every((p) => p.protected);
 }
 
 export interface AddressMap {

@@ -5,8 +5,9 @@
 //           stream inclusion) -> the processor releases the one-time private keys -> vault seed
 //
 // plus the ways each party must refuse: tampered openings and proofs, an altered package, the wrong
-// processor, a path that does not publish the reveal value, forged seal responses, and a processor
-// that releases keys which are not those of its package.
+// processor, a path that does not publish the reveal value, forged seal responses, a processor
+// that releases keys which are not those of its package, and a second party that resends a request
+// with a reply key of its own.
 import { expect } from "chai";
 import chai from "chai";
 import chaiAsPromised from "chai-as-promised";
@@ -37,7 +38,14 @@ import { createKeccakMerkelTree } from "../src/lib/utils";
 import { NETWORK_IDS, deployedProtocolContracts } from "../src/static_contracts";
 import { StandardModuleLibrary } from "../src/lib/unseal_conditions/modules";
 import { StandardProofLibrary } from "../src/lib/unseal_conditions/proofs";
-import { openingProof, openingPublicSignals, RELEASE_RECEIPT_TYPES, SEAL_PACKAGE_TYPES, sealDomain, unsealRequestHash } from "../src/lib/seal/codec";
+import {
+    openingProof, openingPublicSignals, PUBLIC_REPLY_KEY, RELEASE_RECEIPT_TYPES, requesterKeyHash, requesterPublic, SEAL_PACKAGE_TYPES,
+    sealDomain, unsealRequestHash,
+} from "../src/lib/seal/codec";
+import { UnsealResolvers } from "../src/lib/unseal_conditions/UnsealPathProducer";
+import { DefaultAnchoredOpeningProofModule } from "../src/lib/unseal_conditions/modules/standard_modules/default_anchored_opening_module";
+import { VerifyECDSAModule } from "../src/lib/unseal_conditions/modules/standard_modules/verify_ecdsa";
+import { toAddressMap } from "../src/static_contracts";
 import { recoverVaultSeed, sealEncrypt } from "../src/lib/seal/access";
 import { decryptFromVaultToString, encryptForVault, generateVaultSeed, vaultPublicKeyFor } from "../src/lib/vault/vault_crypto";
 
@@ -114,6 +122,7 @@ describe("Processor-Client interaction (one-time P-521 + ML-KEM-1024 keys)", fun
         const top = await deploy("TopLevelMerkleProof");
         const merkle = await deploy("MerkleTreeProof");
         const entry = await deploy("KeccakTreeEntry");
+        await deploy("VerifyECDSA");
         const openingAddress = await openingVerifier.getAddress();
         const chained = await deploy("ChainedProofV2", openingAddress, openingAddress);
 
@@ -142,20 +151,38 @@ describe("Processor-Client interaction (one-time P-521 + ML-KEM-1024 keys)", fun
         return client;
     }
 
-    /** Publishes the reveal value of a package and builds the request for its first condition path. */
-    async function unsealRequestFor(pkg: SingleSealStoragePackage, endpoint: ProcessorEndpoint = processor_endpoint) {
+    /**
+     * Publishes the reveal value of a package and builds the request for its first condition path,
+     * proven for a fresh reply key, or for a release in the clear with `inClear`.
+     */
+    async function unsealRequestFor(pkg: SingleSealStoragePackage, endpoint: ProcessorEndpoint = processor_endpoint,
+        opts: { inClear?: boolean, resolvers?: UnsealResolvers } = {}) {
         const template = from_json(pkg.private_package.unseal_template!, new StandardProofLibrary(), new StandardModuleLibrary());
         const unsealing = await ClientSingleShareUnsealingProcess.create({
-            processor: endpoint, collection: revealOnly.collection, template, dataStreams: [data_stream], seal: pkg,
+            processor: endpoint, template, dataStreams: [data_stream], seal: pkg,
         });
         await unsealing.publish_reveal_value(data_stream.getAddress());
         while (!(await unsealing.reveal_value_published())) {
             await new Promise(resolve => setTimeout(resolve, 50));
         }
+        const keys = seal.replyKeygen();
+        const reply = opts.inClear
+            ? { reply_key: PUBLIC_REPLY_KEY }
+            : { reply_key: ethers.hexlify(keys.slice(130)), reply_secret: ethers.hexlify(keys.slice(0, 130)) };
         const { proofs, public_inputs } = await new UnsealPathProducer(template).produce(0, {
-            dataStreams: [data_stream], processor: endpoint, seal: pkg, upstream: {},
-        });
-        return { unsealing, request: await unsealing.get_unseal_request(0, proofs, public_inputs) };
+            dataStreams: [data_stream], processor: endpoint, seal: pkg, upstream: {}, reply_key: reply.reply_key,
+        }, opts.resolvers ?? {});
+        return { unsealing, request: await unsealing.get_unseal_request(0, proofs, public_inputs, reply), reply };
+    }
+
+    /** What a second party that has seen `request` sends: the same proofs, for a reply key of its own. */
+    function resentFor(request: UnsealRequest, reply_key: string): UnsealRequest {
+        const copy: UnsealRequest = JSON.parse(JSON.stringify(request));
+        copy.reply_key = reply_key;
+        // The opening step is a pure function of the openings, which the request carries: anyone
+        // can compute it for another key. Every other proof is resent as it is.
+        copy.public_signals[0] = openingPublicSignals(copy.openings, copy.body, reply_key);
+        return copy;
     }
 
     it("seals, verifies the opening on-chain, unseals through ChainedProofV2 and recovers the secret", async () => {
@@ -177,22 +204,27 @@ describe("Processor-Client interaction (one-time P-521 + ML-KEM-1024 keys)", fun
         expect(ethers.hexlify(fields.commitments)).to.equal(request.commitments);
         expect(single_seal.public_package.package_hash).to.equal(ethers.hexlify(fields.hash));
 
-        // the opening step: 96 proof bytes, 7 public signals, accepted by the Solidity verifier
-        expect(ethers.getBytes(pp.proof)).to.have.length(96);
-        expect(pp.public_signals).to.have.length(7);
-        expect(await openingVerifier.verify(pp.proof, pp.public_signals)).to.equal(true);
-        console.log(`      OpeningVerifier.verify gas: ${await openingVerifier.verify.estimateGas(pp.proof, pp.public_signals)}`);
-        expect(BigInt(pp.public_signals[0]).toString()).to.equal(single_seal.public_package.reveal_value);
-        expect(BigInt(pp.public_signals[0]) < 1n << 248n).to.equal(true);
-        expect(pp.public_signals[1]).to.equal(pp.unseal_condition_root);
-        expect(pp.public_signals[6]).to.equal(ethers.hexlify(fields.nonce));
-
         // the seal: the vault seed encrypted to the package's one-time keys, for the one subset {0}
         const ciphertext = sealEncrypt([pp.package.body], [[0]], vault.seed);
         const blob = await encryptForVault(vault.publicKey, "attack at dawn");
 
         const { unsealing, request: req } = await unsealRequestFor(single_seal);
         unseal_request = req;
+
+        // the opening step: 96 proof bytes, 10 public signals, accepted by the Solidity verifier.
+        // It is built per request, because it names the reply key of that request.
+        const [openingBytes, openingSignals] = [req.proofs[0], req.public_signals[0]];
+        expect(openingBytes).to.equal(openingProof(pp.openings));
+        expect(ethers.getBytes(openingBytes)).to.have.length(96);
+        expect(openingSignals).to.have.length(10);
+        expect(openingSignals).to.deep.equal(openingPublicSignals(pp.openings, pp.package.body, req.reply_key));
+        expect(await openingVerifier.verify(openingBytes, openingSignals)).to.equal(true);
+        console.log(`      OpeningVerifier.verify gas: ${await openingVerifier.verify.estimateGas(openingBytes, openingSignals)}`);
+        expect(BigInt(openingSignals[0]).toString()).to.equal(single_seal.public_package.reveal_value);
+        expect(BigInt(openingSignals[0]) < 1n << 248n).to.equal(true);
+        expect(openingSignals[1]).to.equal(pp.unseal_condition_root);
+        expect(openingSignals[6]).to.equal(ethers.hexlify(fields.nonce));
+        expect(openingSignals[7]).to.equal(requesterKeyHash(req.reply_key));
         const unseal_response = await processor.process_unseal_request(JSON.parse(JSON.stringify(unseal_request)));
         const released = await unsealing.process_unseal_response(unseal_response);
         expect(seal.checkReleased(ethers.getBytes(released), ethers.getBytes(pp.package.body))).to.equal(3);
@@ -219,7 +251,7 @@ describe("Processor-Client interaction (one-time P-521 + ML-KEM-1024 keys)", fun
     });
 
     it("rejects tampered openings on-chain and tampered proofs at the processor", async () => {
-        const pp = single_seal.private_package;
+        const pp = { proof: unseal_request.proofs[0], public_signals: unseal_request.public_signals[0] };
         for (const i of [0, 40, 95]) {
             expect(await openingVerifier.verify(flipByte(pp.proof, i), pp.public_signals)).to.equal(false);
         }
@@ -244,7 +276,7 @@ describe("Processor-Client interaction (one-time P-521 + ML-KEM-1024 keys)", fun
         // and with the body's own signals the opening step fails on-chain, before any key is touched
         const body = flipByte(unseal_request.body, 1800);
         await expect(processor.process_unseal_request({ ...unseal_request, body })).to.be.rejectedWith(/not on the openings of this package/);
-        const signals = [openingPublicSignals(unseal_request.openings, body), ...unseal_request.public_signals.slice(1)];
+        const signals = [openingPublicSignals(unseal_request.openings, body, unseal_request.reply_key), ...unseal_request.public_signals.slice(1)];
         await expect(processor.verify_unseal_request({ ...unseal_request, body, public_signals: signals })).to.be.rejectedWith(/Assertion error/);
         // the wrapped keys of another package of the same processor
         const other = await processor.process_seal_request(await (await newClient()).request_commitment());
@@ -273,9 +305,10 @@ describe("Processor-Client interaction (one-time P-521 + ML-KEM-1024 keys)", fun
         const c = seal.commitments(ethers.getBytes(openings.rv_pre), ethers.getBytes(openings.unseal_root), ethers.getBytes(openings.metadata_root));
         const pkg = await processor.process_seal_request({ version: 1, commitments: ethers.hexlify(c) });
         const proof = tree.path(1);
+        const replyKey = ethers.hexlify(seal.replyKeygen().slice(130));
         const request: UnsealRequest = {
-            body: pkg.body, wrapped: pkg.wrapped, openings, reply_key: ethers.hexlify(seal.replyKeygen().slice(130)),
-            unseal_proof_actions: path, proofs: [openingProof(openings)], public_signals: [openingPublicSignals(openings, pkg.body)],
+            body: pkg.body, wrapped: pkg.wrapped, openings, reply_key: replyKey,
+            unseal_proof_actions: path, proofs: [openingProof(openings)], public_signals: [openingPublicSignals(openings, pkg.body, replyKey)],
             unseal_root_proof: { path_elements: proof.pathElements.map((e: any) => ethers.toBeHex(BigInt(e), 32)), path_indices: proof.pathIndices },
         };
         await expect(processor.process_unseal_request(request)).to.be.rejectedWith(/does not prove the reveal value published/);
@@ -288,6 +321,124 @@ describe("Processor-Client interaction (one-time P-521 + ML-KEM-1024 keys)", fun
         await expect(picky.verify_unseal_request(unseal_request)).to.be.rejectedWith(/data stream this processor does not accept/);
         const accepting = new Processor(new LocalKeyBackend(randomWord(), randomWord()), signers[1], { ...config, data_streams: [data_stream.getAddress()] });
         await expect(accepting.verify_unseal_request(unseal_request)).to.be.fulfilled;
+    });
+
+    describe("a second party resends a request with a reply key of its own", () => {
+        // Mallory is anyone who sees a request: a relay between the client and the processor, or
+        // the operator in front of an enclave. She wants the keys encrypted to a key of hers.
+        const mallory = seal.replyKeygen();
+        const malloryKey = ethers.hexlify(mallory.slice(130));
+        const opensFor = (secret: Uint8Array, request: UnsealRequest, response: UnsealResponse) =>
+            seal.checkReleased(seal.openReply(secret, ethers.getBytes(request.body), ethers.getBytes(unsealRequestHash(request)),
+                ethers.getBytes(response.reply)), ethers.getBytes(request.body));
+
+        it("the same request with another reply key is refused: the path was proven for the requester's key", async () => {
+            await expect(processor.process_unseal_request({ ...unseal_request, reply_key: malloryKey }))
+                .to.be.rejectedWith(/not proven for the reply key of this request/);
+            await expect(processor.release_for_chain({ ...unseal_request, reply_key: PUBLIC_REPLY_KEY }))
+                .to.be.rejectedWith(/not proven for the reply key of this request/);
+        });
+
+        it("a path of public steps only can be redone for another key: it is not protected", async () => {
+            // The reveal-only path: opening step and data stream inclusion. Every step is a function
+            // of public data and of the openings, which the request carries. This is the accepted
+            // limit, and what the replay protection report of a template says about such a path.
+            const template = from_json(single_seal.private_package.unseal_template!, new StandardProofLibrary(), new StandardModuleLibrary());
+            expect(template.allPathsReplayProtected()).to.equal(false);
+            expect(template.replayProtection()[0].reason).to.match(/can be redone by anyone/);
+
+            const resent = resentFor(unseal_request, malloryKey);
+            const response = await processor.process_unseal_request(resent);
+            expect(opensFor(mallory.slice(0, 130), resent, response)).to.equal(3);
+        });
+
+        describe("a path with a signature over the bound reveal value", () => {
+            const approver = ethers.Wallet.createRandom();
+            const sign = (hash: string) => approver.signingKey.sign(hash).serialized;
+            const resolvers: UnsealResolvers = { VerifyECDSAModule: () => ({ sign, signer_address: approver.address }) };
+            let signed: SingleSealStoragePackage;
+            let template: UnsealConditionTemplate;
+
+            /** Opening step, data stream inclusion, then a signature by `approver`. Nothing is wired by hand. */
+            function signedTemplate(): UnsealConditionTemplate {
+                const proofLibrary = new StandardProofLibrary();
+                const collection = new UnsealConditionCollection("Signed", "test", proofLibrary, new StandardModuleLibrary(), () => { /* noop */ });
+                const opening = collection.add_node(new DefaultAnchoredOpeningProofModule(proofLibrary));
+                collection.add_data_stream("datastream", opening, "dual_merkle_root");
+                collection.add_node(new VerifyECDSAModule(proofLibrary));
+                return collection.createTemplate(toAddressMap(NETWORK_IDS.CUSTOM));
+            }
+
+            before(async () => {
+                template = signedTemplate();
+                const client = new ClientSingleShareSealingProcess(processor_endpoint, [data_stream], template, chainId);
+                await client.initialize(metadataRoot, { signer_address: BigInt(approver.address) }, { "datastream": data_stream.getAddress() });
+                signed = await client.process_seal_response(await processor.process_seal_request(await client.request_commitment()));
+            });
+
+            it("the template reports the path as protected", async () => {
+                expect(template.allPathsReplayProtected()).to.equal(true);
+                const stored = from_json(signed.private_package.unseal_template!, new StandardProofLibrary(), new StandardModuleLibrary());
+                expect(stored.replayProtection().map((p) => p.protected)).to.deep.equal([true]);
+            });
+
+            it("the requester is served, and the signature is over a value that names her reply key", async () => {
+                const { unsealing, request, reply } = await unsealRequestFor(signed, processor_endpoint, { resolvers });
+                const signature = request.proofs[request.proofs.length - 1];
+                const [signer, message] = request.public_signals[request.public_signals.length - 1];
+                expect(BigInt(signer)).to.equal(BigInt(approver.address));
+                expect(message).to.equal(request.public_signals[0][8]);
+                expect(ethers.recoverAddress(message, signature)).to.equal(approver.address);
+                // another reply key gives another value to sign
+                expect(openingPublicSignals(request.openings, request.body, malloryKey)[8]).to.not.equal(message);
+
+                const response = await processor.process_unseal_request(JSON.parse(JSON.stringify(request)));
+                const released = await unsealing.process_unseal_response(response);
+                expect(seal.checkReleased(ethers.getBytes(released), ethers.getBytes(signed.private_package.package.body))).to.equal(3);
+                expect(reply.reply_key).to.equal(request.reply_key);
+            });
+
+            it("the same proofs are refused for another reply key, however the request is rebuilt", async () => {
+                const { request } = await unsealRequestFor(signed, processor_endpoint, { resolvers });
+                // as it is, with her key
+                await expect(processor.process_unseal_request({ ...request, reply_key: malloryKey }))
+                    .to.be.rejectedWith(/not proven for the reply key of this request/);
+                // with the opening step redone for her key: the approver's signature is over the
+                // requester's bound value, and the chain now feeds the signature step Mallory's
+                const resent = resentFor(request, malloryKey);
+                await expect(processor.process_unseal_request(resent)).to.be.rejected;
+                await expect(processor.verify_unseal_request(resent)).to.be.rejectedWith(/Assertion error|Invalid chained proof/);
+                // also carrying her bound value into the signature step's own signals does not help
+                const patched: UnsealRequest = JSON.parse(JSON.stringify(resent));
+                patched.public_signals[patched.public_signals.length - 1][1] = resent.public_signals[0][8];
+                await expect(processor.verify_unseal_request(patched)).to.be.rejectedWith(/Assertion error|Invalid chained proof/);
+                // signing that value herself does not help either: the signer was fixed at sealing
+                const own = ethers.Wallet.createRandom();
+                patched.proofs[patched.proofs.length - 1] = own.signingKey.sign(resent.public_signals[0][8]).serialized;
+                await expect(processor.verify_unseal_request(patched)).to.be.rejectedWith(/Assertion error|Invalid chained proof/);
+                // and naming herself as the signer contradicts the address the path was sealed with
+                patched.public_signals[patched.public_signals.length - 1][0] = ethers.zeroPadValue(own.address.toLowerCase(), 32);
+                await expect(processor.verify_unseal_request(patched)).to.be.rejectedWith(/Assertion error|Invalid chained proof|hash mismatch/);
+                // nor can she turn the request into a release in the clear
+                const inClear = resentFor(request, PUBLIC_REPLY_KEY);
+                expect(inClear.public_signals[0][7]).to.equal(requesterPublic());
+                await expect(processor.release_for_chain(inClear)).to.be.rejectedWith(/Assertion error|Invalid chained proof/);
+
+                // the untouched request still works
+                await expect(processor.verify_unseal_request(request)).to.be.fulfilled;
+            });
+
+            it("a release in the clear needs a path proven for that, with the approver's signature over it", async () => {
+                const { request } = await unsealRequestFor(signed, processor_endpoint, { resolvers, inClear: true });
+                expect(request.reply_key).to.equal(PUBLIC_REPLY_KEY);
+                expect(request.public_signals[0][7]).to.equal(requesterPublic());
+                await expect(processor.process_unseal_request(request)).to.be.rejectedWith(/answered on-chain/);
+                const keys = await processor.release_for_chain(request);
+                expect(seal.checkReleased(ethers.getBytes(keys), ethers.getBytes(signed.private_package.package.body))).to.equal(3);
+                // and it cannot be turned into a private release for someone else
+                await expect(processor.verify_unseal_request(resentFor(request, malloryKey))).to.be.rejectedWith(/Assertion error|Invalid chained proof/);
+            });
+        });
     });
 
     it("the client refuses a forged or foreign seal response", async () => {

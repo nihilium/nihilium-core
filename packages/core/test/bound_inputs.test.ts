@@ -176,7 +176,7 @@ describe("bound inputs", () => {
         const { producer, hashTie } = passportGraph("metadata_root_hash");
         const bound = bindingsFor(producer, hashTie, {});
 
-        // Absent rather than undefined-valued: the module's `?? reveal_value` fallback is what runs.
+        // Absent rather than undefined-valued: a module that needs the value then refuses to produce.
         assert.deepEqual(bound, {});
     });
 
@@ -210,11 +210,13 @@ describe("bound inputs", () => {
             assert.equal(result.public_inputs[0][1], toPaddedHex(BigInt(METADATA_ROOT_HASH)));
         });
 
-        it("falls back to the seal's reveal value when the graph binds nothing", async () => {
+        it("refuses to produce when the graph binds nothing: there is no silent fallback to the reveal value", async () => {
+            // A proof over the raw reveal value would not be bound to the requester's key, and the
+            // chain would substitute something else into the slot anyway.
             const module = new ZKPassportBirthdateModule(new StandardProofLibrary());
-            const result = await module.produce({ seal } as any, inputs as any);
-
-            assert.equal(result.public_inputs[0][1], toPaddedHex(BigInt(REVEAL_VALUE)));
+            let error: any;
+            try { await module.produce({ seal } as any, inputs as any); } catch (e) { error = e; }
+            assert.match(String(error?.message), /nothing is bound to random_value/);
         });
     });
 

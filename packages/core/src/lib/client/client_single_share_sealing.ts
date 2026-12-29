@@ -7,7 +7,7 @@ import {
     SingleSealStoragePackage,
 } from "../../types/protocol/common";
 import { IDualDataStream } from "../data_stream/types";
-import { openingProof, openingPublicSignals, SEAL_PACKAGE_TYPES, sealDomain } from "../seal/codec";
+import { SEAL_PACKAGE_TYPES, sealDomain } from "../seal/codec";
 import { UnsealConditionTemplate } from "../unseal_conditions/collections/UnsealConditionTemplate";
 import { toPaddedHex } from "../utils";
 import { PaymentProvider, hashRequestBody } from "./payments";
@@ -192,8 +192,7 @@ export class ClientSingleShareSealingProcess {
         }
 
         const openings = this.openings();
-        const public_signals = openingPublicSignals(openings, response.body);
-        const reveal_value = BigInt(public_signals[0]).toString();
+        const reveal_value = BigInt(hexlify(seal.revealValue(getBytes(openings.rv_pre), fields.nonce))).toString();
         this.phase = ClientProcessorSealingPhase.DONE;
 
         return {
@@ -205,8 +204,6 @@ export class ClientSingleShareSealingProcess {
                     commitment_signature: response.commitment_signature,
                 },
                 openings,
-                proof: openingProof(openings),
-                public_signals,
                 reveal_value,
                 unseal_template: this.unsealConditionTemplate.export_compiled_to_json(),
                 unseal_condition_root: this.unseal_root,

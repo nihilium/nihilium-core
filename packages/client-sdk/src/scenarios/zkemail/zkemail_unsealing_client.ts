@@ -66,9 +66,14 @@ type ZKEmailScenarioState = {
  *  - Generates a random hash-tie preimage and derives emailSubject = hash_tie's tied_hash (the low 248 bits
  *    of Sponge(HASH_TIE; preimage), so it fits ZKEmail's BN254 field). Only this hash
  *    is ever put in the email, so the per-processor reveal_value stays hidden behind it.
+ *  - Each hash tie ties that subject to a processor's bound reveal value: its reveal value bound to
+ *    the reply key of this unseal session. The email approves a hash only this client knows the
+ *    preimage of, and the ties name this client's reply key, so nobody who sees a request (a relay,
+ *    a processor's operator) can resend it with a reply key of their own: that takes a new tie,
+ *    and a new tie takes the preimage.
  *  - Drives the recovery-email exchange: POST the subject to the service, wait until it is accepted, then
  *    the ZKEmail resolver polls for the finished proof.
- *  - HashTie's resolver supplies the preimage (its tied_value comes from the seal via context).
+ *  - HashTie's resolver supplies the preimage (its tied_value comes from the opening step, via context).
  *
  * The preimage/subject/acceptance are persisted in scenario_state, so a resume reuses the same email
  * exchange; and because ZKEmail is a shared module its (expensive) proof is produced once and reused

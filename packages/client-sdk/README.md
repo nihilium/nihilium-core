@@ -173,6 +173,34 @@ const seal = await sealing.start_sealing(metadataRoot);
 - The client refuses a package that does not carry your commitments, names another processor or
   chain, or lacks either valid signature.
 
+### Replay protection of the conditions
+
+Released keys are encrypted to the requester's one-time reply key, and a processor releases only
+to the key a condition path was proven for: the first step of every path carries that key's hash.
+Whether this stops a second party that has seen a request (a relay, or the operator in front of a
+processor's enclave) from resending it with a key of its own depends on the conditions:
+
+- A path with a step that only the requester, or the party you named, can produce is protected
+  when that step is bound to the key hash. ZKEmail (through its hash tie), a passport claim and a
+  signature by an address fixed at sealing are bound by default.
+- A path of public steps only (the reveal value published, a time delay) is **not** protected:
+  everything on it can be redone by whoever has seen the request.
+
+Check before sealing, per path, and show the reasons to the user:
+
+```ts
+if (!allPathsReplayProtected(template)) {
+  for (const path of template.replayProtection().filter((p) => !p.protected)) {
+    console.warn(`path ${path.path_name ?? path.path_index}: ${path.reason}`);
+  }
+}
+```
+
+`sealing.onWarning(w => …)` reports the same when `start_sealing` is called, and
+`sealingClient({ …, requireReplayProtection: true })` refuses to seal such a template. The report
+is stored in the seal's template, so `allPathsReplayProtected(seal.shared_unseal_template)` works
+on a stored seal. It reads what each module declares about itself; it is not a proof.
+
 ## Unsealing
 
 ```ts
@@ -189,10 +217,16 @@ const vaultSeed = await unsealing.start_unsealing([0, 1]); // a qualifying group
 - **A processor that releases wrong keys** makes `start_unsealing` throw a `WrongReleaseError`. Its
   `evidence` (also in `unsealing.get_wrong_releases()`) is what the slashing contract takes
   (`SlashingClient.reportWrongRelease` in `@nihilium-pq/registry`). Try another qualifying group.
-- **A processor that does not answer** can be forced: `unsealing.build_unseal_request(i)` gives the
-  request to replay on-chain (`SlashingClient.openForcedExecution` and `replayPath`); the keys the
+- One reply key is used for a whole unseal, with every processor, and is kept in the unsealing
+  state: the condition paths are proven for it. A resume uses the same key. An unseal started
+  from scratch draws a new one, so steps that need an outside party (an email, a passport scan)
+  are needed again.
+- **A processor that does not answer** can be forced: `unsealing.build_unseal_request(i, { public: true })`
+  gives a request to replay on-chain (`SlashingClient.openForcedExecution` and `replayPath`); the keys the
   processor then has to post go in with `unsealing.provide_released_keys(i, keys)`, and
-  `unsealing.resume()` finishes the unseal.
+  `unsealing.resume()` finishes the unseal. The request has to be built for this: it is proven for a
+  release in the clear, and the posted keys are readable by everyone. A request made for your reply key
+  cannot be forced on-chain, by you or by anyone who saw it.
 
 ## Resumability
 

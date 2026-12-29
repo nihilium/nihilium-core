@@ -26,27 +26,45 @@ export function openingProof(openings: Openings): Hex {
     return concat([openings.rv_pre, openings.unseal_root, openings.metadata_root]);
 }
 
+/** The reply key of a request that asks for its keys in the clear (a forced execution). */
+export const PUBLIC_REPLY_KEY: Hex = "0x";
+
+/** Position of the requester key hash among the public signals of the opening step. */
+export const OPENING_REQUESTER_SIGNAL = 7;
+
+/** True for a request that asks for a release in the clear: it carries no reply key. */
+export function isPublicRequest(request: { reply_key: Hex }): boolean {
+    return getBytes(request.reply_key).length === 0;
+}
+
 /**
- * The seven public signals of the opening step for a package and the openings a request claims for
- * it, in the order OpeningVerifier.sol defines: reveal value, unseal root, metadata root hash,
- * c_rv, c_root, c_meta, nonce.
+ * What the opening step carries for a reply key (248 bits): the value later steps bind to. For
+ * `PUBLIC_REPLY_KEY` this is the reserved value `requesterPublic()`.
+ */
+export function requesterKeyHash(reply_key: Hex): Hex {
+    return hexlify(seal.requesterKeyHash(getBytes(reply_key)));
+}
+
+/** The reserved requester key hash of a request for a release in the clear. */
+export function requesterPublic(): Hex {
+    return hexlify(seal.requesterPublic());
+}
+
+/**
+ * The ten public signals of the opening step for a package, the openings a request claims for it
+ * and the request's reply key, in the order OpeningVerifier.sol defines: reveal value, unseal
+ * root, metadata root hash, c_rv, c_root, c_meta, nonce, requester key hash, bound reveal value,
+ * bound metadata root hash.
  *
  * The commitments and the nonce are read from the package body; the first three are derived from
- * the openings. The verifier accepts them together only if the openings are those the package
- * committed to.
+ * the openings, the last three from the reply key. The verifier accepts them together only if the
+ * openings are those the package committed to. A processor releases only to the reply key these
+ * were computed for.
  */
-export function openingPublicSignals(openings: Openings, body: Hex): Hex[] {
-    const fields = new seal.PackageFields(getBytes(body));
-    const c = hexlify(fields.commitments);
-    return [
-        hexlify(seal.revealValue(getBytes(openings.rv_pre), fields.nonce)),
-        openings.unseal_root,
-        hexlify(seal.metadataRootHash(getBytes(openings.metadata_root))),
-        "0x" + c.slice(2, 66),
-        "0x" + c.slice(66, 130),
-        "0x" + c.slice(130, 194),
-        hexlify(fields.nonce),
-    ];
+export function openingPublicSignals(openings: Openings, body: Hex, reply_key: Hex): Hex[] {
+    const inputs = seal.openingInputs(getBytes(body), getBytes(openings.rv_pre), getBytes(openings.unseal_root),
+        getBytes(openings.metadata_root), getBytes(reply_key));
+    return Array.from({ length: inputs.length / 32 }, (_, i) => hexlify(inputs.slice(32 * i, 32 * i + 32)));
 }
 
 /**

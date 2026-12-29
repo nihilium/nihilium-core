@@ -20,6 +20,7 @@ import { Processor } from "../src/lib/processor/processor";
 import { createRevealOnlyCollection } from "../src/lib/unseal_conditions/templates/reveal_only_template";
 import { vaultPublicKeyFor } from "../src/lib/vault/vault_crypto";
 import { NETWORK_IDS } from "../src/static_contracts";
+import { openingProof, openingPublicSignals, requesterKeyHash } from "../src/lib/seal/codec";
 import { randomWord, routeTo, SealEnvironment, setupSealEnvironment } from "./helpers/seal_env";
 
 chai.use(chaiAsPromised);
@@ -107,7 +108,7 @@ describe("EnclaveKeyBackend (operator service in front of an enclave key service
                     ethers.getBytes(o.rv_pre), ethers.getBytes(o.unseal_root), ethers.getBytes(o.metadata_root));
                 const packageHash = ethers.hexlify(opened.packageHash);
                 const released = opened.release(ethers.getBytes(body.reply_key), ethers.getBytes(body.request_hash));
-                return { status: 200, data: envelope({ reply: ethers.hexlify(released.reply), keysHash: ethers.hexlify(released.keysHash),
+                return { status: 200, data: envelope({ reply: ethers.hexlify(released.reply), clear: released.clear, keysHash: ethers.hexlify(released.keysHash),
                     packageHash, requestHash: body.request_hash, blockNumber: 1, blockHash: ethers.ZeroHash }) };
             }
             return next(url, body);
@@ -140,8 +141,12 @@ describe("EnclaveKeyBackend (operator service in front of an enclave key service
             expect(sent.steps[0].action).to.equal("prepare_next_proof");
             expect(sent.steps[0].verifier).to.equal(ethers.getAddress(env.config.opening_verifier));
             expect(sent.steps[0].must_be_true).to.equal(true);
-            expect(sent.steps[0].public_inputs).to.have.length(7);
-            expect(sent.steps[0].proof).to.equal(sealed.packages[0].private_package.proof);
+            // the opening step names the reply key of the request: the enclave releases to that key only
+            const pp = sealed.packages[0].private_package;
+            expect(sent.steps[0].public_inputs).to.deep.equal(openingPublicSignals(pp.openings, pp.package.body, sent.reply_key));
+            expect(sent.steps[0].public_inputs).to.have.length(10);
+            expect(sent.steps[0].public_inputs[7]).to.equal(requesterKeyHash(sent.reply_key));
+            expect(sent.steps[0].proof).to.equal(openingProof(pp.openings));
             expect(sent.steps[1].action).to.equal("chain_proof_verify");
             expect(sent.steps[sent.steps.length - 1].action).to.equal("validate_data_root");
             expect(sent.steps.filter((s: any) => s.action === "prepare_next_proof")).to.have.length(5);

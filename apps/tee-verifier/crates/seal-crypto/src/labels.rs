@@ -6,6 +6,13 @@ pub const COMMIT_META: &[u8] = b"NIHILIUM-v0.6/meta";
 pub const REVEAL: &[u8] = b"NIHILIUM-v0.6/reveal";
 pub const METADATA_ROOT_HASH: &[u8] = b"NIHILIUM-v0.6/metadata-root-hash";
 
+/// The hash of the requester's reply key, as the opening step carries it.
+pub const REQUESTER: &[u8] = b"NIHILIUM-v0.6/requester";
+/// Stands in for that hash when the requester asks for a release in the clear.
+pub const REQUESTER_PUBLIC: &[u8] = b"NIHILIUM-v0.6/requester/public";
+pub const BOUND_RV: &[u8] = b"NIHILIUM-v0.6/bound-rv";
+pub const BOUND_META: &[u8] = b"NIHILIUM-v0.6/bound-meta";
+
 pub const PACKAGE_SIG: &[u8] = b"NIHILIUM-v0.6/package";
 pub const SIG_P521: &[u8] = b"NIHILIUM-v0.6/sig/p521";
 pub const SIG_MLDSA: &[u8] = b"NIHILIUM-v0.6/sig/mldsa";

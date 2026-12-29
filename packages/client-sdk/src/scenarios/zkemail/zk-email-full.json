@@ -31,11 +31,11 @@
       "input_type": "signal_pass"
     },
     {
-      "edge_id": "UnsealOpeningModule_0_HashTieModule_1_reveal_value_tied_value",
+      "edge_id": "UnsealOpeningModule_0_HashTieModule_1_bound_reveal_value_tied_value",
       "from_node_id": "UnsealOpeningModule_0",
       "to_node_id": "HashTieModule_1",
       "mapping": [
-        "reveal_value",
+        "bound_reveal_value",
         "tied_value"
       ],
       "input_type": "signal_pass"

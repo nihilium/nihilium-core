@@ -9,7 +9,7 @@ import { UnsealConditionProof } from "../types";
  */
 export const VerifyECDSAProof = new UnsealConditionProof({
     name: "Verify ECDSA Proof",
-    addressMapKey: "VerifyECDSAProof",
+    addressMapKey: "VerifyECDSA",
     description: "Verify ECDSA Proof",
     version: "1.0.0",
     public_signals: {

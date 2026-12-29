@@ -23,10 +23,14 @@ export interface KeyBackend {
      * Unsealing: releases the one-time keys of the request's package, encrypted to its reply key.
      * Fails if the package is not this backend's or the openings do not match it.
      *
+     * A request with an empty reply key asks for a release in the clear: `reply` then holds the
+     * 130 key bytes and `clear` is true. Such a request carries the reserved requester value in its
+     * opening step; the caller has checked that, like every other request's key hash.
+     *
      * The caller must have verified the chained proof. A local backend relies on that; an enclave
      * backend takes the whole request so that it can verify it itself.
      */
-    release(request: UnsealRequest, requestHash: Hex): Promise<{ reply: Hex, keys_hash: Hex }>;
+    release(request: UnsealRequest, requestHash: Hex): Promise<{ reply: Hex, keys_hash: Hex, clear: boolean }>;
 }
 
 /** Keys held in this process, inside wasm memory. For non-TEE guardians and tests. */
@@ -56,7 +60,7 @@ export class LocalKeyBackend implements KeyBackend {
         const opened = this.keys.openRequest(getBytes(request.body), getBytes(request.wrapped),
             getBytes(o.rv_pre), getBytes(o.unseal_root), getBytes(o.metadata_root));
         const released = opened.release(getBytes(request.reply_key), getBytes(requestHash));
-        return { reply: hexlify(released.reply), keys_hash: hexlify(released.keysHash) };
+        return { reply: hexlify(released.reply), keys_hash: hexlify(released.keysHash), clear: released.clear };
     }
 }
 
@@ -116,6 +120,7 @@ export class EnclaveError extends Error {
  * key that decrypts anything; it forwards.
  *
  * The enclave does not rely on the caller. For a release it checks the package, the opening step
+ * (including that it names the reply key of the request: the enclave releases to that key only)
  * and the publication of the reveal value itself, and evaluates the condition path at the
  * **finalized** head against proven chain state. A request that this operator service found
  * valid at the latest block can therefore be refused for a few minutes with
@@ -171,6 +176,6 @@ export class EnclaveKeyBackend implements KeyBackend {
             steps: enclaveSteps(request),
             path_proof: { elements: request.unseal_root_proof.path_elements.map(word), index: quantity(index) },
         });
-        return { reply: p.reply as Hex, keys_hash: p.keysHash as Hex };
+        return { reply: p.reply as Hex, keys_hash: p.keysHash as Hex, clear: p.clear === true };
     }
 }

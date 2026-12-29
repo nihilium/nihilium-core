@@ -83,6 +83,18 @@ test('unseal: a request that does not hold is refused with 400 and leaves no tra
   assert.match(s.res.body.message, /not under the committed unseal root/);
 });
 
+test('unseal: a request for a release in the clear is refused before anything else happens', async () => {
+  // Such a request has no reply key. Its keys would leave this service unencrypted; that is
+  // only for a forced execution, where they are posted on-chain.
+  for (const reply_key of ['0x', 'not hex']) {
+    const s = setup();
+    await request_unseal(s.req({ ...unsealRequest, reply_key }), s.res);
+    assert.deepEqual(s.order(), [], reply_key);
+    assert.equal(s.res.statusCode, 400);
+    assert.equal(s.res.body.error, 'unseal_request_refused');
+  }
+});
+
 test('unseal: no release when the request cannot be stored', async () => {
   const s = setup({ persist: async () => { throw new QuorumNotMetError(3, 5, 1, []); } });
   await request_unseal(s.req(unsealRequest), s.res);

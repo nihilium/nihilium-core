@@ -3512,7 +3512,7 @@ checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
 
 [[package]]
 name = "nihilium-seal"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "aes-gcm",
  "hkdf",
@@ -5490,7 +5490,7 @@ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
 name = "tee-abi"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -5498,7 +5498,7 @@ dependencies = [
 
 [[package]]
 name = "tee-attest"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -5511,7 +5511,7 @@ dependencies = [
 
 [[package]]
 name = "tee-client-verifier"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -5531,7 +5531,7 @@ dependencies = [
 
 [[package]]
 name = "tee-envelope"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -5549,7 +5549,7 @@ dependencies = [
 
 [[package]]
 name = "tee-evaluator"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -5564,7 +5564,7 @@ dependencies = [
 
 [[package]]
 name = "tee-header"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5581,7 +5581,7 @@ dependencies = [
 
 [[package]]
 name = "tee-integration-tests"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5606,7 +5606,7 @@ dependencies = [
 
 [[package]]
 name = "tee-policy"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -5615,7 +5615,7 @@ dependencies = [
 
 [[package]]
 name = "tee-proofdb"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5634,7 +5634,7 @@ dependencies = [
 
 [[package]]
 name = "tee-service"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",

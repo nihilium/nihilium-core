@@ -1,6 +1,6 @@
 [package]
 name = "nihilium-seal-wasm"
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 authors = ["Nihilium Team"]
 description = "wasm bindings for nihilium-seal: one-time hybrid keys (P-521 + ML-KEM-1024), signed packages, release and recovery"

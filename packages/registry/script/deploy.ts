@@ -18,9 +18,14 @@
  *   RESPONSE_WINDOW_SECONDS      time a party has for each on-chain answer
  *   EARLY_RELEASE_BOND, FORCED_EXECUTION_BOND   in wei
  *   DRY_RUN=1                    run every check and estimate, send nothing, write nothing
+ *   REUSE                        optional; names of contracts to keep at the address already recorded
+ *                                for this chain instead of deploying them again, comma separated
+ *                                (e.g. "P521KeyCheck,MLKEM1024KeyCheck,DatastreamRegistry" when only
+ *                                the processor registry and the slashing contract changed)
  *
  * Each finished step is written to deployments-<chainId>.json at once, and a rerun continues after
  * the last recorded step of the same run (RESUME=1), so a failure half way costs no second deploy.
+ * A contract that replaces a recorded one moves the old record to `superseded` in that file.
  */
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -31,6 +36,7 @@ const LEAKED = ["0x91B24a8c70dc2Cfc5FA26288F127b8bbDC09F224", "0x39a096E190d9e7A
 
 const DRY_RUN = !!process.env.DRY_RUN && process.env.DRY_RUN !== "0";
 const RESUME = !!process.env.RESUME && process.env.RESUME !== "0";
+const REUSE = (process.env.REUSE ?? "").split(",").map((n) => n.trim()).filter(Boolean);
 const root = join(__dirname, "..");
 
 function artifact(path: string): { abi: any[]; bytecode: string } {
@@ -104,6 +110,17 @@ async function main() {
       console.log(`${name}: already deployed in this run at ${record[name].address}`);
       return record[name].address;
     }
+    if (REUSE.includes(name)) {
+      const kept = record[name]?.address;
+      if (!kept || !isAddress(kept)) throw new Error(`REUSE names ${name}, but deployments-${chainId}.json records no address for it`);
+      const code = await provider.getCode(kept);
+      if (code === "0x") throw new Error(`REUSE names ${name}, but ${kept} has no code on chain ${chainId}`);
+      if (record[name].codehash && keccak256(code) !== record[name].codehash) {
+        throw new Error(`REUSE names ${name}, but the code at ${kept} is not the code that was recorded`);
+      }
+      console.log(`${name}: kept at ${kept}`);
+      return kept;
+    }
     const { abi, bytecode } = artifact(path);
     const factory = new ContractFactory(abi, bytecode, deployer);
     const tx = await factory.getDeployTransaction(...args);
@@ -119,6 +136,10 @@ async function main() {
     console.log(`${name}: sent ${sent.hash} (gas limit ${gasLimit})`);
     const receipt = await sent.wait();
     const deployed = await contract.getAddress();
+    if (record[name]?.address) {
+      // The contract this one replaces stays on chain; keep where it was.
+      record.superseded = [...(record.superseded ?? []), { name, ...record[name] }];
+    }
     record[name] = {
       address: deployed,
       deployer: deployer.address,
@@ -192,7 +213,7 @@ async function main() {
     { committee, rewardRecipient, slashingAuthority: committee });
 
   if (!DRY_RUN) {
-    for (const name of ["P521KeyCheck", "MLKEM1024KeyCheck", "ProcessorRegistry", "SlashingAuthority", "DatastreamRegistry"]) delete record[name].pending;
+    for (const name of ["P521KeyCheck", "MLKEM1024KeyCheck", "ProcessorRegistry", "SlashingAuthority", "DatastreamRegistry"]) delete record[name]?.pending;
     save();
     console.log(`recorded in deployments-${chainId}.json`);
   }

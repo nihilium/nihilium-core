@@ -120,6 +120,28 @@ describe("NihiliumSealingClient + NihiliumUnsealingClient", function () {
 
     after(() => restore && restore());
 
+    it("warns that a path of public steps only can be replayed, and refuses to seal it when protection is required", async () => {
+        const client = makeClient();
+        const warnings: any[] = [];
+        client.onWarning((w) => warnings.push(w));
+        // a listener that throws must not fail the seal
+        client.onWarning(() => { throw new Error("listener failure"); });
+        const before = calls.seal;
+        await client.start_sealing(metadataRoot());
+        expect(warnings).to.have.length(1);
+        expect(warnings[0].kind).to.equal("replay_unprotected");
+        expect(warnings[0].processor_indices).to.deep.equal(endpoints.map((_, i) => i));
+        expect(warnings[0].paths.map((p: any) => p.path_index)).to.deep.equal([0]);
+        expect(warnings[0].paths[0].reason).to.match(/can be redone by anyone/);
+        expect(client.get_replay_warnings()).to.deep.equal(warnings);
+        expect(calls.seal - before).to.equal(N);
+
+        // required: refused when the client is made, before any processor is paid
+        const paid = calls.seal;
+        expect(() => makeClient(K, { require_replay_protection: true })).to.throw(/Replay protection is required.*path 0.*can be redone by anyone/s);
+        expect(calls.seal).to.equal(paid);
+    });
+
     it("seals across N processors: one package each, one ciphertext, progress for every step", async () => {
         const client = makeClient();
         const events: SealProgressEvent[] = [];

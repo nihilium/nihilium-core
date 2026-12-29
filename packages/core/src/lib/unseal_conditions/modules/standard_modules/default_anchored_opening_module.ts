@@ -13,6 +13,7 @@ import { hexToBytes } from "@noble/hashes/utils";
 import { IOMap, ModuleEdge, ModuleEdgeInput, ModuleNode, ModuleProof, ProofProductionContext, UnsealConditionModule } from "../types";
 import { UnsealConditionProof } from "../../proofs/types";
 import { ProofLibraryType } from "../../proofs";
+import { openingProof, openingPublicSignals } from "../../../seal/codec";
 
 
 
@@ -124,6 +125,35 @@ export class DefaultAnchoredOpeningProofModule extends UnsealConditionModule {
                 // is shared today despite consuming it. ctx.timestamp exists for the same reason.
                 per_processor: false,
             },
+            requester_key_hash: {
+                name: "requester_key_hash",
+                type_order: ["String"],
+                proof_key: opening_proof_id,
+                signal_key: "requester_key_hash",
+                description: "The hash of the key the requester wants the released keys encrypted to. Created per unseal request.",
+                request_scoped: true,
+                // One reply key per unseal session, so the same for every processor.
+                per_processor: false,
+            },
+            bound_reveal_value: {
+                name: "bound_reveal_value",
+                type_order: ["String", "Randomness"],
+                proof_key: opening_proof_id,
+                signal_key: "bound_reveal_value",
+                description: "The reveal value bound to the requester's key: names this package and this requester",
+                request_scoped: true,
+            },
+            bound_metadata_root_hash: {
+                name: "bound_metadata_root_hash",
+                type_order: ["String", "Randomness"],
+                proof_key: opening_proof_id,
+                signal_key: "bound_metadata_root_hash",
+                description: "The metadata root hash bound to the requester's key: names this seal and this requester",
+                request_scoped: true,
+                // One metadata root per seal and one reply key per session: a module tied to this is
+                // produced once for all processors, like one tied to metadata_root_hash.
+                per_processor: false,
+            },
             sub_tree_index: {
                 name: "sub_tree_index",
                 type_order: ["Number"],
@@ -205,16 +235,23 @@ export class DefaultAnchoredOpeningProofModule extends UnsealConditionModule {
     }
 
     /**
-     * Context-driven: the opening module needs no application input. It reads the anchored
-     * opening proof + public signals from the seal and resolves the merkle proofs against
-     * the datastream, so the driver can run it with an empty resolver.
+     * Context-driven: the opening module needs no application input. It builds the opening step
+     * from the seal's openings and the reply key of this unseal session, and resolves the merkle
+     * proofs against the datastream, so the driver can run it with an empty resolver.
+     *
+     * The opening step depends on the reply key: its last three public signals are the hash of
+     * that key and the values bound to it. They cannot be stored at sealing.
      */
     override async produce(ctx: ProofProductionContext): Promise<ModuleProof> {
+        if (ctx.reply_key === undefined) {
+            throw new Error("The opening step needs the reply key of the unseal request (ProofProductionContext.reply_key)");
+        }
+        const pp = ctx.seal.private_package;
         return this.produce_proofs(
             ctx.dataStreams[0],
             ctx.processor,
-            ctx.seal.private_package.proof,
-            ctx.seal.private_package.public_signals,
+            openingProof(pp.openings),
+            openingPublicSignals(pp.openings, pp.package.body, ctx.reply_key),
             ctx.from_timestamp,
         );
     }

@@ -590,14 +590,8 @@
     ]
   },
   "VerifyECDSA": {
-    "address": "0x1fba759D56257d440d4eD2b391Cf3924372Fe49D",
+    "address": "0x4f22bD019A2e9E50eF3Bdc0419641aE54414bfc2",
     "abi": [
-      {
-        "type": "constructor",
-        "inputs": [],
-        "payable": false,
-        "gas": null
-      },
       {
         "type": "function",
         "inputs": [
@@ -5162,8 +5156,27 @@
     ]
   },
   "OpeningVerifier": {
-    "address": "0x8b41fB54555038262B097F38657B9f5688D223bE",
+    "address": "0x52D370b5c473063B9A07c6e48a177b27166E3F13",
     "abi": [
+      {
+        "type": "function",
+        "inputs": [],
+        "name": "REQUESTER_PUBLIC",
+        "constant": true,
+        "outputs": [
+          {
+            "name": "",
+            "type": "bytes32",
+            "baseType": "bytes32",
+            "components": null,
+            "arrayLength": null,
+            "arrayChildren": null
+          }
+        ],
+        "stateMutability": "view",
+        "payable": false,
+        "gas": null
+      },
       {
         "type": "function",
         "inputs": [

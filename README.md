@@ -13,7 +13,7 @@ If you want a walkthrough, contact us, we are actively looking for capable peopl
 
 
 What still needs to be done:
-- Deployment: the contracts on the public test networks are those of the previous protocol version (2.x). `OpeningVerifier`, the registries, the key checks and the slashing authority of this version are not deployed.
+- Deployment: this version is deployed on Sepolia only (`packages/core/scripts/deployed-contracts-11155111.json`, `packages/registry/deployments-11155111.json`). The committee still has to register the new `OpeningVerifier` in the condition verifier registry; until then the slashing contract refuses every replay, so no processor should stake. No processor is registered in the new processor registry yet. The other public networks carry the previous protocol version (2.x).
 - Key persistence for processors that hold their keys in an enclave. Until then the enclave's key routes are for development builds only.
 - A watcher in the processor service that answers slashing cases by itself (today an operator answers through `SlashingClient`).
 - Massive cleanup
@@ -101,7 +101,7 @@ Core protocol library covering data streams, processors, and client interactions
 - **`data_stream/`** — `EVMDataStreamNonZK` (server-side stream management), `DataStreamClient` (HTTP client for querying proofs), `EVMDataStreamWatcher`
 - **`persistence/`** — `DataStreamFilePersistence` for file-based Merkle tree state
 - **`processor/`** — `Processor`, the operator service: signs package commitments with the staked identity, replays a request's condition path before any release, signs release receipts. Its keys live behind a `KeyBackend`: `LocalKeyBackend` (in process) or `EnclaveKeyBackend` (the key service of `apps/tee-verifier`)
-- **`seal/`** — wire types and what both ends must compute alike: EIP-712 types, the opening step's signals, the request hash, access structures, and the rule that a path proves its reveal value published
+- **`seal/`** — wire types and what both ends must compute alike: EIP-712 types, the opening step's signals (which carry the hash of the requester's reply key), the request hash, access structures, and the rule that a path proves its reveal value published
 - **`contract_wrappers/`** — `ChainedProofWrapperV2`, `EmpheralMerkleTreeWrapper`, `LocalVMExecutor` (in-memory Hardhat EVM for testing)
 - **`client/`** — `NihiliumSealingClient` and `NihiliumUnsealingClient` (resumable, over an access structure), built on the per-processor `ClientSingleShareSealingProcess` / `ClientSingleShareUnsealingProcess`
 - **`vault/`** — encrypting to a seal's public key, decrypting with the recovered vault seed
@@ -109,6 +109,7 @@ Core protocol library covering data streams, processors, and client interactions
   - **Proofs** (13 standard + 2 ZK): opening, Merkle, top-level tree, keccak tree entry, smaller-than, greater-or-equal, time delay, manual choice, EDDSA verify, ECDSA verify, addition, value injection, Poseidon2; plus ZK email and hash tie
   - **Modules** (17): before/after time, time delay, opening, inclusion proof, exclusion claim, adjacent data selection, hash preimage, hash tie, manual choice, value injection, verify ECDSA, verify EDDSA, ZKEmail; plus dummy stubs for ZKPassport
   - **Collections** — `UnsealConditionCollection` and `UnsealConditionTemplate` for composing modules into chained proof instructions
+  - **Replay protection** — the opening step carries the hash of the requester's reply key, and a processor releases to that key only. Modules declare how they relate to it (`replay_protection`), request-scoped inputs are wired to the opening step by default, and a template reports per path whether someone who has seen a request could resend it with a key of their own (`replayProtection()`, `allPathsReplayProtected()`). A path of public steps only is never protected
   - **Templates** — Pre-built templates (e.g. `reveal_only_template`)
 
 **Network support**: Anvil (31337), Ganache (1337), Sepolia (11155111), Arbitrum Sepolia (421614), Arbitrum One (42161); every target chain needs the EIP-2537 BLS12-381 precompiles, and custom chains. Deployed contract addresses are tracked in `scripts/deployed-contracts-*.json`.
@@ -158,7 +159,7 @@ Express HTTP server: the operator service of a processor, around the `Processor`
 |---|---|---|
 | `/identity` | GET | Staked identity, hybrid verifying key and its id, chain ID, pinned contracts |
 | `/request_seal` | POST | A package of one-time public keys for the request's commitments (paid when payment verification is on) |
-| `/request_unseal` | POST | Releases the package's one-time private keys if the request's condition path holds; never paid, never authorised; the request is stored before any key is released (10 MB body limit) |
+| `/request_unseal` | POST | Releases the package's one-time private keys if the request's condition path holds, encrypted to the reply key the path was proven for; never paid, never authorised; the request is stored before any key is released (10 MB body limit) |
 | `/status` | GET | API status check |
 | `/health` | GET | Health check |
 

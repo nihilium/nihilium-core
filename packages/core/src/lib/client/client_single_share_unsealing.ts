@@ -20,7 +20,7 @@ export type UnsealingState = {
     seal: SingleSealStoragePackage,
     /** The request that was sent; the reply and the receipt are bound to its hash. */
     unseal_request?: UnsealRequest,
-    /** The one-time private key the processor's reply is encrypted to (130 bytes, hex). */
+    /** The private half of the reply key the request was made for (130 bytes, hex). */
     reply_secret?: string,
     unseal_response?: UnsealResponse
     data_stream_id?: string
@@ -58,7 +58,7 @@ export { UnsealModulePhase, UnsealModuleError } from "../unseal_conditions/Unsea
 
 /**
  * One processor's part of an unseal (whitepaper §7): publish the reveal value, send the request
- * with a fresh reply key, and check what comes back. The result is the processor's one-time
+ * with the session's reply key, and check what comes back. The result is the processor's one-time
  * private keys for this seal; the unsealing client combines those of a qualifying subset.
  */
 export class ClientSingleShareUnsealingProcess {
@@ -246,25 +246,30 @@ export class ClientSingleShareUnsealingProcess {
 
     /**
      * Builds the unseal request for one condition path. Producing the proofs is not this function's
-     * job (see UnsealPathProducer). Draws a fresh reply key: the processor encrypts the released
-     * keys to it, so only this process can read the answer.
+     * job (see UnsealPathProducer).
+     *
+     * The reply key is given, not drawn here: the proofs were produced for it (the opening step
+     * carries its hash, and later steps bind to that), and a processor releases only to the key a
+     * path was proven for. The unsealing client uses one reply key for a whole unseal session.
      *
      * @param proof_index the index of the condition path to use
      * @param proofs the proof bytes of every step of that path
      * @param public_inputs the public signals of every step
+     * @param reply the reply key the proofs were produced for (`ProofProductionContext.reply_key`)
+     *        and its private half. `reply_key: "0x"` with no secret asks for a release in the clear.
      */
-    async get_unseal_request(proof_index: number, proofs: any[], public_inputs: any[][]): Promise<UnsealRequest> {
+    async get_unseal_request(proof_index: number, proofs: any[], public_inputs: any[][],
+        reply: { reply_key: string, reply_secret?: string }): Promise<UnsealRequest> {
         if (this.phase < UnsealingStatus.REVEAL_VALUE_EXPOSED) {
             throw new Error("Unseal request can only be produced once the reveal value is provable in the data stream")
         }
         const pp = this.seal.private_package;
         const path = await this.unsealConditionTemplate.getUnsealRootForProof(proof_index);
-        const reply = seal.replyKeygen();
         const request: UnsealRequest = {
             body: pp.package.body,
             wrapped: pp.package.wrapped,
             openings: pp.openings,
-            reply_key: hexlify(reply.slice(130)),
+            reply_key: reply.reply_key,
             unseal_proof_actions: this.unsealConditionTemplate.unsealProofActions[proof_index],
             proofs: proofs.map((p) => typeof p === "string" ? p : hexlify(p)),
             public_signals: public_inputs.map((signals) => signals.map((v) => toPaddedHex(BigInt(v)))),
@@ -274,15 +279,16 @@ export class ClientSingleShareUnsealingProcess {
             },
         };
         this.unsealingState.unseal_request = request;
-        this.unsealingState.reply_secret = hexlify(reply.slice(0, 130));
+        this.unsealingState.reply_secret = reply.reply_secret;
         this.unsealingState.unseal_response = undefined;
         this.saveStateToLocalStorage();
         return request;
     }
 
-    async unseal_request_to_processor(proof_index: number, proofs: any[], public_inputs: any[][]): Promise<UnsealResponse> {
+    async unseal_request_to_processor(proof_index: number, proofs: any[], public_inputs: any[][],
+        reply: { reply_key: string, reply_secret: string }): Promise<UnsealResponse> {
         // Always built live: the datastream's Merkle roots roll over, so an old request stops verifying.
-        var unseal_request = await this.get_unseal_request(proof_index, proofs, public_inputs);
+        var unseal_request = await this.get_unseal_request(proof_index, proofs, public_inputs, reply);
         const request_url = this.processor.url + PROTOCOL_PROCESSOR_PATHS.REQUEST_UNSEAL;
         const response = await axios.post<UnsealResponse>(request_url, unseal_request)
         if (response.status != 200) {
@@ -293,9 +299,6 @@ export class ClientSingleShareUnsealingProcess {
         return response.data;
     }
 
-    async start_unsealing(proof_index: number, proofs: any[], public_inputs: any[][]): Promise<UnsealRequest> {
-        return this.get_unseal_request(proof_index, proofs, public_inputs);
-    }
 
     /**
      * Checks a processor's answer and returns the one-time private keys it released (130 bytes,

@@ -34,7 +34,7 @@ npm run test:build
 - `GET /status` - API status
 - `GET /identity` - Staked identity, hybrid verifying key and its id, pinned contracts
 - `POST /request_seal` - Seal (paid when payment verification is on; evidence persisted before 200)
-- `POST /request_unseal` - Unseal (never paid, never authorised; the request is persisted before any key is released; a request that does not hold gets 400)
+- `POST /request_unseal` - Unseal (never paid, never authorised; the request is persisted before any key is released; a request that does not hold gets 400). Keys are released only to the reply key the request's condition path was proven for. A request without a reply key (a release in the clear) gets 400: it is answered on-chain, in a forced execution.
 
 ## Evidence quorum store
 

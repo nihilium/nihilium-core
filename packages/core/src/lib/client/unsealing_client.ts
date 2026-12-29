@@ -3,6 +3,7 @@ import { decryptFromVault, decryptFromVaultToString } from "../vault/vault_crypt
 import { IDualDataStream } from "../data_stream/types";
 import { ClientSingleShareUnsealingProcess, WrongReleaseError } from "./client_single_share_unsealing";
 import { recoverVaultSeed, sealSubsets } from "../seal/access";
+import { PUBLIC_REPLY_KEY, requesterKeyHash } from "../seal/codec";
 import { vaultPublicKeyFor } from "../vault/vault_crypto";
 import * as sealCrypto from "@nihilium-pq/seal-crypto";
 import { getBytes, hexlify } from "ethers";
@@ -25,7 +26,7 @@ import {
 export { NihiliumUnsealingStatus } from "./types";
 export { WrongReleaseError } from "./client_single_share_unsealing";
 
-const UNSEALING_STATE_VERSION = 2;
+const UNSEALING_STATE_VERSION = 3;
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -210,6 +211,7 @@ export class NihiliumUnsealingClient {
             };
             await this.persist();
         }
+        await this.session_reply();
 
         if (this.state.status === NihiliumUnsealingStatus.Unsealed && this.state.secret) {
             this.status = NihiliumUnsealingStatus.Unsealed;
@@ -512,6 +514,9 @@ export class NihiliumUnsealingClient {
         // proofs are built from, so a re-batched value is not reported provable off its older round.
         await transport.await_reveal_value_to_be_provable(undefined, this.state?.from_timestamp ?? 0);
 
+        // Every path of this session is proven for the session's reply key.
+        const reply = await this.session_reply();
+
         // Produce this processor's path: shared modules hit the memo (produced once, on the first
         // processor), per-processor modules produce fresh. Newly-produced shared modules are harvested
         // into the cross-processor cache and persisted so a resume never re-runs them.
@@ -526,6 +531,8 @@ export class NihiliumUnsealingClient {
                 timestamp: this.state?.proving_timestamp,
                 from_timestamp: this.state?.from_timestamp,
                 address_map: this.address_map,
+                reply_key: reply.reply_key,
+                requester_key_hash: requesterKeyHash(reply.reply_key),
             },
             resolvers ?? {},
             callMemo,
@@ -541,7 +548,7 @@ export class NihiliumUnsealingClient {
             this.state.shared_proofs = { ...(this.state.shared_proofs ?? {}), [group.id]: { ...group.sharedMemo } };
         }
 
-        await transport.unseal_request_to_processor(proofIndex, proofs, public_inputs); // unpaid POST /request_unseal
+        await transport.unseal_request_to_processor(proofIndex, proofs, public_inputs, reply); // unpaid POST /request_unseal
         try {
             rec.released_keys = transport.recover_released_keys();
         } catch (err) {
@@ -560,16 +567,53 @@ export class NihiliumUnsealingClient {
     }
 
     /**
+     * The reply key of this unseal session: drawn once, persisted, and used with every processor.
+     * Every condition path of the session is proven for it and processors release only to it.
+     */
+    protected async session_reply(): Promise<{ reply_key: string, reply_secret: string }> {
+        if (!this.state) {
+            throw new Error("No unsealing state; call start_unsealing first");
+        }
+        if (!this.state.reply_key || !this.state.reply_secret) {
+            const reply = sealCrypto.replyKeygen();
+            this.state.reply_secret = hexlify(reply.slice(0, 130));
+            this.state.reply_key = hexlify(reply.slice(130));
+            await this.persist();
+        }
+        return { reply_key: this.state.reply_key, reply_secret: this.state.reply_secret };
+    }
+
+    /**
+     * The hash of this session's reply key as the opening step carries it: the value every condition
+     * path of the session is bound to. For scenarios that show it or hand it to an outside prover.
+     */
+    async requester_key_hash(): Promise<string> {
+        return requesterKeyHash((await this.session_reply()).reply_key);
+    }
+
+    /**
      * The unseal request for one processor of this seal, built but not sent: the condition path
-     * with its proofs, as a processor would receive it. This is what a forced execution replays
-     * on-chain when a processor does not answer.
+     * with its proofs, as a processor would receive it.
+     *
+     * With `public: true` the request asks for a release in the clear: it has no reply key and its
+     * path is proven for the reserved requester value that stands for that. This is what a forced
+     * execution replays on-chain when a processor does not answer; the processor then has to post
+     * the keys, where everyone can read them. A request made for this session's reply key cannot
+     * be used for that, by anyone. Every proof of a public request is produced anew, because the
+     * session's proofs are bound to the session's key: a step that needs an outside party (an
+     * email, a passport scan) needs it again.
+     *
+     * Without it, the request is the one `start_unsealing` would send, for this session's reply key.
      *
      * The processor's reveal value must already be published in the data stream (`start_unsealing`
      * does that before it asks any processor); this waits until it is provable.
      */
     async build_unseal_request(
         processor_index: number,
-        opts: { proofIndex?: number; resolvers?: UnsealResolvers; providedProofs?: { [module_id: string]: ModuleProof } } = {},
+        opts: {
+            proofIndex?: number; resolvers?: UnsealResolvers; providedProofs?: { [module_id: string]: ModuleProof };
+            public?: boolean;
+        } = {},
     ): Promise<UnsealRequest> {
         const pkg = this.seal.packages[processor_index];
         if (!pkg) {
@@ -585,6 +629,9 @@ export class NihiliumUnsealingClient {
             seal: pkg,
         });
         await transport.await_reveal_value_to_be_provable(undefined, this.state?.from_timestamp ?? 0);
+        const reply: { reply_key: string, reply_secret?: string } = opts.public
+            ? { reply_key: PUBLIC_REPLY_KEY }
+            : await this.session_reply();
         const producer = new UnsealPathProducer(template);
         for (const listener of this.moduleListeners) producer.on(listener);
         const { proofs, public_inputs } = await producer.produce(
@@ -597,11 +644,14 @@ export class NihiliumUnsealingClient {
                 timestamp: this.state?.proving_timestamp,
                 from_timestamp: this.state?.from_timestamp,
                 address_map: this.address_map,
+                reply_key: reply.reply_key,
+                requester_key_hash: requesterKeyHash(reply.reply_key),
             },
             { ...this.buildResolvers(), ...(opts.resolvers ?? {}) },
-            { ...this.buildProvidedProofs(), ...(opts.providedProofs ?? {}) },
+            // Proofs made ahead for this session are bound to the session's key.
+            { ...(opts.public ? {} : this.buildProvidedProofs()), ...(opts.providedProofs ?? {}) },
         );
-        return transport.get_unseal_request(proofIndex, proofs, public_inputs);
+        return transport.get_unseal_request(proofIndex, proofs, public_inputs, reply);
     }
 
     /**

@@ -14,7 +14,7 @@ const NETWORKS = {
   testnet: {
     chainId: 11155111,
     rpcUrl: "https://ethereum-sepolia-rpc.publicnode.com",
-    processorRegistry: "0x7539fc08044e0be96ed48F33Ce47da0a76Bc6246",
+    processorRegistry: "0x766C98e6134fdF99113a108594D7a5C2aba53718",
   },
 } as const;
 

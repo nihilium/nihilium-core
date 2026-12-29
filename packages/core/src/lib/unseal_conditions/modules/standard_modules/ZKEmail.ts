@@ -78,6 +78,11 @@ export class ZKEmailModule extends UnsealConditionModule {
         
         
         
+        // The proof needs an email signed by the sender's mail provider, from the address fixed at
+        // sealing, with `subject_value` in its subject. Fed by a hash tie on a request-scoped value,
+        // the subject names the requester's key.
+        this.replay_protection = { kind: "authenticates", inputs: ["subject_value"], fixed_inputs: ["email_address_hash"] };
+
         var zk_email_proof = proofLibrary.getProof("ZKEmailProof");
         
         var zk_email_proof_id = this.addProof(zk_email_proof);

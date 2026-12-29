@@ -1,6 +1,6 @@
 import { ProofLibraryType } from "../proofs";
 import { ModuleLibraryType, UnsealConditionModule } from "../modules";
-import { CompiledCollectionExport, DataStreamInput, RequiredUserInput } from "./types";
+import { allPathsReplayProtected, CompiledCollectionExport, DataStreamInput, PathReplayProtection, RequiredUserInput, templateReplayProtection } from "./types";
 import { UnsealProofAction } from "../types";
 import { ACTION_STATIC_INPUT_FROM_USER, ACTION_VALIDATE_DATA_ROOT, ACTION_VALIDATE_DATA_ROOT_FROM_USER_INPUT, ChainedProofV2 as ChainedProof } from "../ChainedProofV2";
 import { ACTION_STATIC_INPUT, ACTION_PREPARE_NEXT_PROOF, ACTION_CHAIN_PROOF_VERIFY, ACTION_PASS_SIGNAL } from "../ChainedProofV2";
@@ -78,6 +78,16 @@ export class UnsealConditionTemplate {
     }
     isCompiled(): boolean {
         return this.unsealProofActions.length > 0;
+    }
+
+    /** Per path: whether it is protected against replay for another reply key, and why. */
+    replayProtection(): PathReplayProtection[] {
+        return templateReplayProtection(this);
+    }
+
+    /** True only when every path is protected against replay. */
+    allPathsReplayProtected(): boolean {
+        return allPathsReplayProtected(this);
     }
 
 

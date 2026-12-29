@@ -5,7 +5,8 @@ import { getAddress, getBytes, hexlify, Signer } from "ethers";
 import { ACTION_CHAIN_PROOF_VERIFY, ACTION_PREPARE_NEXT_PROOF } from "../unseal_conditions/ChainedProofV2";
 import { GenericVerifyCollection } from "../unseal_conditions/generic_verify_collection";
 import {
-    openingProof, openingPublicSignals, pathProofRoot, RELEASE_RECEIPT_TYPES, SEAL_PACKAGE_TYPES, sealDomain, unsealRequestHash,
+    isPublicRequest, OPENING_REQUESTER_SIGNAL, openingProof, openingPublicSignals, pathProofRoot, RELEASE_RECEIPT_TYPES,
+    SEAL_PACKAGE_TYPES, sealDomain, unsealRequestHash,
 } from "../seal/codec";
 import { AnchorVerifiers, anchoredDataStreams } from "../seal/anchor";
 import { SealRequest, SealResponse, UnsealRequest, UnsealResponse } from "../seal/types";
@@ -38,8 +39,13 @@ export type ProcessorConfig = {
  * key of the staked identity, and no key that decrypts anything.
  *
  * Seal: asks the key backend for a package and adds the commitment signature, which makes the stake
- * liable for it. Unseal: checks that the request is bound to the package, replays the chained proof,
- * and only then asks the key backend to release. It also signs the release receipt.
+ * liable for it. Unseal: checks that the request is bound to the package and that its condition path
+ * was proven for its reply key, replays the chained proof, and only then asks the key backend to
+ * release. It also signs the release receipt.
+ *
+ * The reply key is part of the first step of the path (the opening step carries its hash), and later
+ * steps can take it from there. A path with a step that only its requester could produce therefore
+ * cannot be resent by someone else with a reply key of their own.
  */
 export class Processor {
     constructor(
@@ -89,8 +95,9 @@ export class Processor {
             throw new Error("Package is not from this processor");
         }
 
-        // The chain must start with the opening step, on the openings of this package. That step
-        // checks the openings against the commitments; here its inputs are tied to the package.
+        // The chain must start with the opening step, on the openings of this package and the reply
+        // key of this request. That step checks the openings against the commitments; here its
+        // inputs are tied to the package and to the key the release will be encrypted to.
         const [first, second] = request.unseal_proof_actions;
         if (!first || first.action !== ACTION_PREPARE_NEXT_PROOF
             || getAddress(first.params.verifier_address) !== getAddress(this.config.opening_verifier)
@@ -98,10 +105,14 @@ export class Processor {
             || !second || second.action !== ACTION_CHAIN_PROOF_VERIFY) {
             throw new Error("The condition path does not start with the opening step");
         }
-        const expected = openingPublicSignals(request.openings, request.body);
+        const expected = openingPublicSignals(request.openings, request.body, request.reply_key);
         const given = request.public_signals[0] ?? [];
-        if (given.length !== expected.length || !expected.every((v, i) => sameWord(v, given[i]))) {
+        const same = (from: number, to: number) => expected.slice(from, to).every((v, i) => sameWord(v, given[from + i]));
+        if (given.length !== expected.length || !same(0, OPENING_REQUESTER_SIGNAL)) {
             throw new Error("The opening step is not on the openings of this package");
+        }
+        if (!same(OPENING_REQUESTER_SIGNAL, expected.length)) {
+            throw new Error("The condition path was not proven for the reply key of this request");
         }
         if ((request.proofs[0] ?? "").toLowerCase() !== openingProof(request.openings).toLowerCase()) {
             throw new Error("The opening step does not carry the openings of this request");
@@ -144,14 +155,22 @@ export class Processor {
 
     /** Releases the one-time keys and signs the receipt. Call only after `verify_unseal_request`. */
     async release(request: UnsealRequest, requestHash: string): Promise<UnsealResponse> {
+        if (isPublicRequest(request)) {
+            throw new Error("A request for a release in the clear is answered on-chain, in a forced execution, not here");
+        }
         const released = await this.backend.release(request, requestHash);
+        if (released.clear) throw new Error("The key backend released in the clear for a request with a reply key");
         const packageHash = hexlify(new seal.PackageFields(getBytes(request.body)).hash);
         const receipt_signature = await this.signer.signTypedData(sealDomain(await this.get_chain_id()), RELEASE_RECEIPT_TYPES,
             { packageHash, keysHash: released.keys_hash, requestHash });
         return { ...released, receipt_signature };
     }
 
+    /** Answers an unseal request received over HTTP. Refuses a request for a release in the clear. */
     async process_unseal_request(request: UnsealRequest): Promise<UnsealResponse> {
+        if (isPublicRequest(request)) {
+            throw new Error("A request for a release in the clear is answered on-chain, in a forced execution, not here");
+        }
         return this.release(request, await this.verify_unseal_request(request));
     }
 
@@ -159,15 +178,24 @@ export class Processor {
      * The one-time private keys of a request's package in the clear (130 bytes, hex), for posting
      * on-chain in a forced execution (`SlashingAuthority.postCurveKey` / `postLatticeKey`).
      *
-     * The request is verified like any other. The key backend only ever releases to a reply key,
-     * so this draws its own, lets the backend release to it, and opens the reply. Posting the
-     * result publishes the keys: do it only when a forced execution demands them.
+     * Only for a request that asks for exactly this: it has an empty reply key, and its condition
+     * path was proven for the reserved requester value that stands for "in the clear" (the client
+     * builds it with `build_unseal_request(…, { public: true })`). A request proven for a reply
+     * key cannot be answered here, by this processor or by anyone who has seen it: the path does
+     * not verify for another requester value.
+     *
+     * The request is verified like any other. Posting the result publishes the keys: do it only
+     * when a forced execution demands them.
      */
     async release_for_chain(request: UnsealRequest): Promise<string> {
-        const reply = seal.replyKeygen();
-        const own: UnsealRequest = { ...request, reply_key: hexlify(reply.slice(130)) };
-        const requestHash = await this.verify_unseal_request(own);
-        const released = await this.backend.release(own, requestHash);
-        return hexlify(seal.openReply(reply.slice(0, 130), getBytes(own.body), getBytes(requestHash), getBytes(released.reply)));
+        if (!isPublicRequest(request)) {
+            throw new Error("Only a request for a release in the clear (empty reply key) can be answered on-chain");
+        }
+        const requestHash = await this.verify_unseal_request(request);
+        const released = await this.backend.release(request, requestHash);
+        if (!released.clear || getBytes(released.reply).length !== 130) {
+            throw new Error("The key backend did not release in the clear");
+        }
+        return released.reply;
     }
 }

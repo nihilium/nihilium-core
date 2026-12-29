@@ -16,6 +16,7 @@ import {
     ProcessorSealPhase,
     SealProgressEvent,
     SealProgressStage,
+    SealWarning,
     SealingStateStore,
     SerializedSealingState,
     defaultSealingStateStore,
@@ -37,6 +38,14 @@ export type NihiliumSealingClientOptions = {
      * A processor never learns what any package is bound to, its own included, until it is unsealed.
      */
     perProcessorTemplates?: (UnsealConditionTemplate | undefined)[];
+    /**
+     * Refuse to seal unless every condition path of every template is protected against replay:
+     * a second party that has seen an unseal request must not be able to resend its proofs with a
+     * reply key of its own (see `UnsealConditionTemplate.replayProtection`). Checked when the client
+     * is constructed, before any processor is paid. Default false: such paths only give a warning
+     * (`onWarning`, `get_replay_warnings`).
+     */
+    require_replay_protection?: boolean;
 };
 
 /**
@@ -86,6 +95,7 @@ export class NihiliumSealingClient {
     protected store: SealingStateStore = defaultSealingStateStore();
     protected storage_key?: string;
     private progressListeners: ((event: SealProgressEvent) => void)[] = [];
+    private warningListeners: ((warning: SealWarning) => void)[] = [];
 
     /**
      * @param access who can open the seal. A number k means any k of the processors. Otherwise the
@@ -126,6 +136,57 @@ export class NihiliumSealingClient {
         this.chainId = BigInt(options.chainId);
         this.paymentProvider = options.paymentProvider ?? new NihiliumPaymentProviderUnauthenticated();
         this.status = NihiliumSealingStatus.Ready_to_seal;
+
+        if (options.require_replay_protection) {
+            const warnings = this.get_replay_warnings();
+            if (warnings.length > 0) {
+                const lines = warnings.flatMap((w) => w.paths.map((p) =>
+                    `path ${p.path_name ?? p.path_index} (processors ${w.processor_indices.join(", ")}): ${p.reason}`));
+                throw new Error("Replay protection is required, but not every condition path has it. " + lines.join(" "));
+            }
+        }
+    }
+
+    /**
+     * The condition paths of this seal that are not protected against replay, grouped by template.
+     * Empty when every path is protected. A user interface shows these before sealing.
+     *
+     * A path is unprotected when everything on it can be redone by someone who has seen an unseal
+     * request: a relay, or the operator in front of a processor's enclave, can then obtain the
+     * processor's keys with a reply key of its own. A template with no recorded report counts as
+     * unprotected.
+     */
+    get_replay_warnings(): SealWarning[] {
+        const warnings: SealWarning[] = [];
+        const add = (template: UnsealConditionTemplate, processor_indices: number[]) => {
+            if (processor_indices.length === 0 || template.allPathsReplayProtected()) return;
+            const reported = template.replayProtection();
+            const paths = reported.length > 0
+                ? reported.filter((p) => !p.protected)
+                : template.compiled_collection.compiled_modules.map((_, path_index) => ({
+                    path_index, protected: false, by: [],
+                    reason: "Not known to be protected against replay: this template carries no report.",
+                }));
+            warnings.push({ kind: "replay_unprotected", processor_indices, paths });
+        };
+        const all = this.processors.map((_, i) => i);
+        add(this.unsealConditionTemplate, all.filter((i) => this.perProcessorTemplates[i] === undefined));
+        this.perProcessorTemplates.forEach((template, i) => { if (template) add(template, [i]); });
+        return warnings;
+    }
+
+    /** Subscribe to warnings. They are emitted once, when `start_sealing` is called. */
+    onWarning(listener: (warning: SealWarning) => void): void {
+        this.warningListeners.push(listener);
+    }
+
+    private emitWarnings(): void {
+        if (this.warningListeners.length === 0) return;
+        for (const warning of this.get_replay_warnings()) {
+            for (const listener of this.warningListeners) {
+                try { listener(warning); } catch { /* a listener must not fail a seal */ }
+            }
+        }
     }
 
     /** The access structure this client seals under, in canonical form. */
@@ -225,6 +286,7 @@ export class NihiliumSealingClient {
         if (Object.keys(data_stream_mapping).length === 0) {
             data_stream_mapping = this.derive_data_stream_mapping();
         }
+        this.emitWarnings();
         // Template inputs are typically bigints. The persisted state and its storage-key hash must be
         // JSON-serializable, so keep them as decimal strings here; they are converted back to bigints
         // when the template is compiled (see seal_one_processor).

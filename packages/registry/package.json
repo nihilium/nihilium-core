@@ -1,6 +1,6 @@
 {
   "name": "@nihilium-pq/registry",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "On-chain registries for Nihilium protocol processors, datastreams and condition verifiers",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -40,7 +40,7 @@
   },
   "devDependencies": {
     "@nihilium-pq/core": "*",
-    "@nihilium-pq/seal-crypto": "3.0.0",
+    "@nihilium-pq/seal-crypto": "3.1.0",
     "@types/node": "^20.17.6",
     "dotenv-cli": "^11.0.0",
     "ts-node": "^10.9.2",

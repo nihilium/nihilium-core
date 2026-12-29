@@ -5,6 +5,7 @@ use nihilium_seal::hybrid_kem::{decrypt_with, encrypt_to};
 use nihilium_seal::processor::{REPLY_LEN, WRAPPED_LEN};
 use nihilium_seal::test_util::DeterministicRng;
 use nihilium_seal::{
+    bound_metadata_root_hash, bound_reveal_value, requester_public, Requester, OPENING_INPUTS,
     eip712, open_reply, recover_vault_seed, reply_keygen, seal_encrypt, vault, verify_package, Error, HybridSecret,
     Openings, PackageBody, ProcessorKeys, ReleasedKeys, SealCiphertext, SignedPackage, BODY_LEN,
 };
@@ -68,7 +69,7 @@ fn release(w: &World, i: usize, r: &mut DeterministicRng) -> ReleasedKeys {
         .unwrap();
     assert_eq!(opened.unseal_root, w.openings[i].unseal_root);
     assert_eq!(opened.reveal_value, w.openings[i].reveal_value(&w.bodies[i].nonce));
-    let released = opened.release(&reply_secret.public(), &request_hash, r).unwrap();
+    let released = opened.release(&Requester::key(reply_secret.public()), &request_hash, r).unwrap();
     assert_eq!(released.reply.len(), REPLY_LEN);
     let keys = open_reply(&reply_secret, &w.bodies[i], &request_hash, &released.reply).unwrap();
     assert_eq!(keys.keys_hash(), released.keys_hash, "the receipt hash is over what the client receives");
@@ -308,7 +309,7 @@ fn reply_is_bound_to_package_and_request() {
         .keys
         .open_request(&w.packages[0].body.to_bytes(), &w.packages[0].wrapped, &w.openings[0])
         .unwrap();
-    let released = opened.release(&reply_secret.public(), &request_hash, &mut r).unwrap();
+    let released = opened.release(&Requester::key(reply_secret.public()), &request_hash, &mut r).unwrap();
     assert!(open_reply(&reply_secret, &w.bodies[0], &request_hash, &released.reply).is_ok());
     assert_eq!(open_reply(&reply_secret, &w.bodies[0], &[0xef; 32], &released.reply).err().unwrap(), Error::Decrypt);
     assert_eq!(open_reply(&reply_secret, &w.bodies[1], &request_hash, &released.reply).err().unwrap(), Error::Decrypt);
@@ -317,6 +318,52 @@ fn reply_is_bound_to_package_and_request() {
     let mut tampered = released.reply.clone();
     *tampered.last_mut().unwrap() ^= 1;
     assert_eq!(open_reply(&reply_secret, &w.bodies[0], &request_hash, &tampered).err().unwrap(), Error::Decrypt);
+}
+
+#[test]
+fn the_opening_inputs_carry_the_requester() {
+    let w = world(1);
+    let mut r = rng(4);
+    let open = || {
+        w.processors[0].keys.open_request(&w.packages[0].body.to_bytes(), &w.packages[0].wrapped, &w.openings[0]).unwrap()
+    };
+    let alice = Requester::key(reply_keygen(&mut r).public());
+    let mallory = Requester::key(reply_keygen(&mut r).public());
+    let (a, m, p) = (open().opening_inputs(&alice), open().opening_inputs(&mallory), open().opening_inputs(&Requester::Public));
+
+    // the first seven are the package's, whoever asks
+    assert_eq!(a[..7], m[..7]);
+    assert_eq!(a[..7], p[..7]);
+    assert_eq!(a[0], w.openings[0].reveal_value(&w.bodies[0].nonce));
+    // the last three differ per requester, and each is below 2^248
+    for i in 7..OPENING_INPUTS {
+        assert_ne!(a[i], m[i], "input {i}");
+        assert_ne!(a[i], p[i], "input {i}");
+        assert_eq!(a[i][0], 0, "input {i}");
+    }
+    assert_eq!(a[7], alice.key_hash());
+    assert_eq!(p[7], requester_public());
+    assert_eq!(a[8], bound_reveal_value(&a[0], &a[7]));
+    assert_eq!(a[9], bound_metadata_root_hash(&a[2], &a[7]));
+    assert_ne!(a[8], a[9]);
+}
+
+#[test]
+fn an_empty_reply_key_asks_for_a_release_in_the_clear() {
+    let w = world(1);
+    let mut r = rng(4);
+    assert!(Requester::from_reply_key(&[]).unwrap() == Requester::Public);
+    let key = reply_keygen(&mut r).public();
+    assert!(Requester::from_reply_key(&key.to_bytes()).unwrap() == Requester::key(key));
+    assert!(Requester::from_reply_key(&[4u8; 10]).is_err());
+
+    let opened =
+        w.processors[0].keys.open_request(&w.packages[0].body.to_bytes(), &w.packages[0].wrapped, &w.openings[0]).unwrap();
+    let released = opened.release(&Requester::Public, &[0xee; 32], &mut r).unwrap();
+    assert!(released.clear);
+    let keys = ReleasedKeys::from_bytes(&released.reply).unwrap();
+    assert!(keys.check(&w.bodies[0]).ok());
+    assert_eq!(keys.keys_hash(), released.keys_hash);
 }
 
 #[test]

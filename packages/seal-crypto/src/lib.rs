@@ -75,6 +75,10 @@ fn subsets(flat: &[u16]) -> Result<Vec<Vec<u16>>, JsError> {
     Ok(out)
 }
 
+fn requester(reply_key: &[u8]) -> Result<seal::Requester, JsError> {
+    seal::Requester::from_reply_key(reply_key).map_err(err)
+}
+
 // ---------------------------------------------------------------- commitments
 
 /// `c_rv || c_root || c_meta` (96 bytes): what the client sends at sealing.
@@ -96,6 +100,37 @@ pub fn reveal_value(rv_pre: &[u8], nonce: &[u8]) -> Result<Vec<u8>, JsError> {
 pub fn metadata_root_hash(metadata_root: &[u8]) -> Result<Vec<u8>, JsError> {
     let o = Openings { rv_pre: [0; 32], unseal_root: [0; 32], metadata_root: fixed("metadata_root", metadata_root)? };
     Ok(o.metadata_root_hash().to_vec())
+}
+
+// ---------------------------------------------------------------- the requester
+
+/// What the opening step of a condition path carries for the key a request asks its reply to
+/// (248 bits). An empty `reply_key` asks for a release in the clear and gives `requesterPublic`.
+#[wasm_bindgen(js_name = requesterKeyHash)]
+pub fn requester_key_hash(reply_key: &[u8]) -> Result<Vec<u8>, JsError> {
+    Ok(requester(reply_key)?.key_hash().to_vec())
+}
+
+/// The reserved requester value of a request for a release in the clear.
+#[wasm_bindgen(js_name = requesterPublic)]
+pub fn requester_public() -> Vec<u8> {
+    seal::requester_public().to_vec()
+}
+
+/// The ten public inputs of the opening step (32 bytes each, concatenated) for a package, the
+/// openings a request claims for it, and the request's reply key (empty: a release in the clear).
+#[wasm_bindgen(js_name = openingInputs)]
+pub fn opening_inputs(
+    body: &[u8],
+    rv_pre: &[u8],
+    unseal_root: &[u8],
+    metadata_root: &[u8],
+    reply_key: &[u8],
+) -> Result<Vec<u8>, JsError> {
+    let package = PackageBody::from_bytes(body).map_err(err)?;
+    let o = openings(rv_pre, unseal_root, metadata_root)?;
+    let key_hash = requester(reply_key)?.key_hash();
+    Ok(seal::opening_inputs(&o, &package.commitments, &package.nonce, &key_hash).concat())
 }
 
 // ------------------------------------------------------------------- packages
@@ -265,14 +300,25 @@ impl OpenedRequest {
         Ok(self.get()?.body.nonce.to_vec())
     }
 
-    /// Unsealing, second half. Call only after the chained proof has been verified. Can be
-    /// called once.
+    /// The ten public inputs (32 bytes each, concatenated) the opening step of this request
+    /// must carry for `reply_key` (empty: a release in the clear). The caller compares them
+    /// with the first step of the condition path, verifies the path, and releases to the same
+    /// `reply_key`.
+    #[wasm_bindgen(js_name = openingInputs)]
+    pub fn opening_inputs(&self, reply_key: &[u8]) -> Result<Vec<u8>, JsError> {
+        Ok(self.get()?.opening_inputs(&requester(reply_key)?).concat())
+    }
+
+    /// Unsealing, second half. Call only after the chained proof has been verified with
+    /// `openingInputs(reply_key)` as the inputs of its first step. Can be called once.
+    ///
+    /// An empty `reply_key` releases in the clear; see `Release.clear`.
     pub fn release(&mut self, reply_key: &[u8], request_hash: &[u8]) -> Result<Release, JsError> {
-        let reply_key = seal::HybridPublic::from_bytes(reply_key).map_err(err)?;
+        let requester = requester(reply_key)?;
         let request_hash = fixed("request hash", request_hash)?;
         let opened = self.inner.take().ok_or_else(|| JsError::new("this request has already been released"))?;
-        let r = opened.release(&reply_key, &request_hash, &mut SystemRng).map_err(err)?;
-        Ok(Release { reply: r.reply, keys_hash: r.keys_hash.to_vec() })
+        let r = opened.release(&requester, &request_hash, &mut SystemRng).map_err(err)?;
+        Ok(Release { reply: r.reply, keys_hash: r.keys_hash.to_vec(), clear: r.clear })
     }
 }
 
@@ -280,14 +326,21 @@ impl OpenedRequest {
 pub struct Release {
     reply: Vec<u8>,
     keys_hash: Vec<u8>,
+    clear: bool,
 }
 
 #[wasm_bindgen]
 impl Release {
-    /// The released keys, encrypted to the requester's reply key.
+    /// The released keys, encrypted to the requester's reply key. When `clear` is set: the 130
+    /// key bytes themselves.
     #[wasm_bindgen(getter)]
     pub fn reply(&self) -> Vec<u8> {
         self.reply.clone()
+    }
+    /// The request asked for a release in the clear (empty reply key).
+    #[wasm_bindgen(getter)]
+    pub fn clear(&self) -> bool {
+        self.clear
     }
     /// What the release receipt states.
     #[wasm_bindgen(getter, js_name = keysHash)]

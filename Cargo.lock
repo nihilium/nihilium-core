@@ -675,7 +675,7 @@ dependencies = [
 
 [[package]]
 name = "groth16-ark"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "ark-bls12-381",
  "ark-ec",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "nihilium-codegen"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "hex",
  "num-bigint",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "nihilium-crypto"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "ark-bls12-381",
  "ark-ec",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "nihilium-seal"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "aes-gcm",
  "hkdf",
@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "nihilium-seal-wasm"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "getrandom",
  "nihilium-seal",

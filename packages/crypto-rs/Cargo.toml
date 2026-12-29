@@ -1,6 +1,6 @@
 [package]
 name = "nihilium-crypto"
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 authors = ["Nihilium Team"]
 description = "Nihilium off-chain cryptography on the BLS12-381 scalar field: Poseidon2 sponge, hash-tie circuit inputs, Groth16 verification, and the Bandersnatch reference for the circuit library"

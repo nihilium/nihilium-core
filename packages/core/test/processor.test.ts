@@ -4,7 +4,10 @@ import * as seal from "@nihilium-pq/seal-crypto";
 
 import { LocalKeyBackend } from "../src/lib/processor/key_backend";
 import { Processor } from "../src/lib/processor/processor";
-import { openingProof, openingPublicSignals, RELEASE_RECEIPT_TYPES, SEAL_PACKAGE_TYPES, sealDomain, unsealRequestHash } from "../src/lib/seal/codec";
+import {
+    isPublicRequest, openingProof, openingPublicSignals, PUBLIC_REPLY_KEY, RELEASE_RECEIPT_TYPES, requesterKeyHash, requesterPublic,
+    SEAL_PACKAGE_TYPES, sealDomain, unsealRequestHash,
+} from "../src/lib/seal/codec";
 import { Openings, SealResponse, UnsealRequest } from "../src/lib/seal/types";
 import { ACTION_CHAIN_PROOF_VERIFY, ACTION_PREPARE_NEXT_PROOF, ChainedProofV2 } from "../src/lib/unseal_conditions/ChainedProofV2";
 import { UnsealProofAction } from "../src/lib/unseal_conditions/types";
@@ -51,7 +54,7 @@ describe("Processor: signing and release rules", function () {
             unseal_proof_actions: path,
             proofs: [openingProof(openings), ...Array(extra).fill("0x")],
             // ChainedProofV2 requires every proof to have at least one public signal
-            public_signals: [openingPublicSignals(openings, pkg.body), ...Array(extra).fill([ethers.ZeroHash])],
+            public_signals: [openingPublicSignals(openings, pkg.body, ethers.hexlify(replyPublic)), ...Array(extra).fill([ethers.ZeroHash])],
             unseal_root_proof: {
                 path_elements: proof.pathElements.map((e: any) => ethers.toBeHex(BigInt(e), 32)),
                 path_indices: proof.pathIndices,
@@ -153,7 +156,7 @@ describe("Processor: signing and release rules", function () {
         const req = request(pathA, 0, seal.replyKeygen().slice(130));
         req.openings = { ...openings, rv_pre: randomWord() };
         req.proofs[0] = openingProof(req.openings);
-        req.public_signals[0] = openingPublicSignals(req.openings, pkg.body);
+        req.public_signals[0] = openingPublicSignals(req.openings, pkg.body, req.reply_key);
         // the opening step now fails on-chain: the commitments in the signals are not the package's
         await refused(req, /./);
         // signals of the true openings with a proof of other openings
@@ -167,6 +170,54 @@ describe("Processor: signing and release rules", function () {
         await refused(foreign, /not on the openings of this package/);
     });
 
+    it("releases only to the reply key the path was proven for", async () => {
+        const alice = seal.replyKeygen();
+        const mallory = ethers.hexlify(seal.replyKeygen().slice(130));
+        const req = request(pathB, 1, alice.slice(130));
+        // the opening step names the hash of the reply key
+        assert.equal(req.public_signals[0][7], requesterKeyHash(req.reply_key));
+        assert.lengthOf(req.public_signals[0], 10);
+
+        // Alice's proofs with another reply key, or as a request for a release in the clear
+        await refused({ ...req, reply_key: mallory }, /not proven for the reply key of this request/);
+        await refused({ ...req, reply_key: PUBLIC_REPLY_KEY }, /answered on-chain|not proven for the reply key/);
+        try {
+            await processor.release_for_chain({ ...req, reply_key: PUBLIC_REPLY_KEY });
+            assert.fail("a path proven for a reply key was released in the clear");
+        } catch (e: any) {
+            assert.match(String(e.message), /not proven for the reply key of this request/);
+        }
+        // a reply key that is not a key at all
+        await refused({ ...req, reply_key: "0x04" + "00".repeat(40) }, /./);
+
+        // Alice herself is served, and only her key opens the answer
+        const res = await processor.process_unseal_request(req);
+        const requestHash = ethers.getBytes(unsealRequestHash(req));
+        const body = ethers.getBytes(pkg.body);
+        assert.equal(seal.checkReleased(seal.openReply(alice.slice(0, 130), body, requestHash, ethers.getBytes(res.reply)), body), 3);
+    });
+
+    it("releases in the clear only for a request that was proven for exactly that", async () => {
+        const req = request(pathB, 1, new Uint8Array(0));
+        assert.isTrue(isPublicRequest(req));
+        assert.equal(req.public_signals[0][7], requesterPublic());
+        // not over HTTP: a release in the clear is for posting on-chain
+        await refused(req, /answered on-chain/);
+        const keys = await processor.release_for_chain(req);
+        assert.equal(seal.checkReleased(ethers.getBytes(keys), ethers.getBytes(pkg.body)), 3);
+
+        // a request with a reply key is never answered in the clear
+        const withKey = request(pathB, 1, seal.replyKeygen().slice(130));
+        try {
+            await processor.release_for_chain(withKey);
+            assert.fail("a request with a reply key was released in the clear");
+        } catch (e: any) {
+            assert.match(String(e.message), /Only a request for a release in the clear/);
+        }
+        // a path proven for a release in the clear does not get an encrypted reply
+        await refused({ ...req, reply_key: withKey.reply_key }, /not proven for the reply key of this request/);
+    });
+
     it("refuses a path with a step that does not verify", async () => {
         const failing = [...step(opening), ...step(alwaysFalse)];
         const t = await createKeccakMerkelTree(20, []);
@@ -176,10 +227,11 @@ describe("Processor: signing and release rules", function () {
         const c = seal.commitments(ethers.getBytes(o.rv_pre), ethers.getBytes(o.unseal_root), ethers.getBytes(o.metadata_root));
         const p = await processor.process_seal_request({ version: 1, commitments: ethers.hexlify(c) });
         const proof = t.path(1);
+        const replyKey = ethers.hexlify(seal.replyKeygen().slice(130));
         const req: UnsealRequest = {
-            body: p.body, wrapped: p.wrapped, openings: o, reply_key: ethers.hexlify(seal.replyKeygen().slice(130)),
+            body: p.body, wrapped: p.wrapped, openings: o, reply_key: replyKey,
             unseal_proof_actions: failing,
-            proofs: [openingProof(o), "0x"], public_signals: [openingPublicSignals(o, p.body), [ethers.ZeroHash]],
+            proofs: [openingProof(o), "0x"], public_signals: [openingPublicSignals(o, p.body, replyKey), [ethers.ZeroHash]],
             unseal_root_proof: { path_elements: proof.pathElements.map((e: any) => ethers.toBeHex(BigInt(e), 32)), path_indices: proof.pathIndices },
         };
         await refused(req, /./);

@@ -86,7 +86,7 @@ export class ExclusionClaimModule extends UnsealConditionModule {
         
         
         
-        var verify_ecdsa_proof = proofLibrary.getProof("VerifyECDSAProof");
+        var verify_ecdsa_proof = proofLibrary.getProof("VerifyECDSA");
         
         var verify_ecdsa_proof_id = this.addProof(verify_ecdsa_proof);
         this.addSignalEdge(undefined, verify_ecdsa_proof_id, ["signer_address", "signer_address"], ModuleEdgeInput.external_input);      

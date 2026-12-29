@@ -45,6 +45,25 @@ export class OpenedRequest {
         return v1;
     }
     /**
+     * The ten public inputs (32 bytes each, concatenated) the opening step of this request
+     * must carry for `reply_key` (empty: a release in the clear). The caller compares them
+     * with the first step of the condition path, verifies the path, and releases to the same
+     * `reply_key`.
+     * @param {Uint8Array | number[]} reply_key
+     * @returns {Uint8Array}
+     */
+    openingInputs(reply_key) {
+        const ptr0 = passArray8ToWasm0(reply_key, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.openedrequest_openingInputs(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v2;
+    }
+    /**
      * @returns {Uint8Array}
      */
     get packageHash() {
@@ -57,8 +76,10 @@ export class OpenedRequest {
         return v1;
     }
     /**
-     * Unsealing, second half. Call only after the chained proof has been verified. Can be
-     * called once.
+     * Unsealing, second half. Call only after the chained proof has been verified with
+     * `openingInputs(reply_key)` as the inputs of its first step. Can be called once.
+     *
+     * An empty `reply_key` releases in the clear; see `Release.clear`.
      * @param {Uint8Array | number[]} reply_key
      * @param {Uint8Array | number[]} request_hash
      * @returns {Release}
@@ -374,6 +395,14 @@ export class Release {
         wasm.__wbg_release_free(ptr, 0);
     }
     /**
+     * The request asked for a release in the clear (empty reply key).
+     * @returns {boolean}
+     */
+    get clear() {
+        const ret = wasm.release_clear(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * What the release receipt states.
      * @returns {Uint8Array}
      */
@@ -384,7 +413,8 @@ export class Release {
         return v1;
     }
     /**
-     * The released keys, encrypted to the requester's reply key.
+     * The released keys, encrypted to the requester's reply key. When `clear` is set: the 130
+     * key bytes themselves.
      * @returns {Uint8Array}
      */
     get reply() {
@@ -629,6 +659,46 @@ export function openReply(reply_secret, body, request_hash, reply) {
 }
 
 /**
+ * The ten public inputs of the opening step (32 bytes each, concatenated) for a package, the
+ * openings a request claims for it, and the request's reply key (empty: a release in the clear).
+ * @param {Uint8Array | number[]} body
+ * @param {Uint8Array | number[]} rv_pre
+ * @param {Uint8Array | number[]} unseal_root
+ * @param {Uint8Array | number[]} metadata_root
+ * @param {Uint8Array | number[]} reply_key
+ * @returns {Uint8Array}
+ */
+export function openingInputs(body, rv_pre, unseal_root, metadata_root, reply_key) {
+    let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+    try {
+        ptr0 = passArray8ToWasm0(body, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passArray8ToWasm0(rv_pre, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+        ptr2 = passArray8ToWasm0(unseal_root, wasm.__wbindgen_malloc);
+        len2 = WASM_VECTOR_LEN;
+        ptr3 = passArray8ToWasm0(metadata_root, wasm.__wbindgen_malloc);
+        len3 = WASM_VECTOR_LEN;
+        ptr4 = passArray8ToWasm0(reply_key, wasm.__wbindgen_malloc);
+        len4 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+        if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+        if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.openingInputs(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v6 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v6;
+}
+
+/**
  * The digest the staked Ethereum identity signs to commit to a package.
  * @param {bigint} chain_id
  * @param {Uint8Array | number[]} package_hash
@@ -773,6 +843,35 @@ export function recoverVaultSeed(seal_ciphertext, package_bodies, indices, relea
  */
 export function replyKeygen() {
     const ret = wasm.replyKeygen();
+    var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v1;
+}
+
+/**
+ * What the opening step of a condition path carries for the key a request asks its reply to
+ * (248 bits). An empty `reply_key` asks for a release in the clear and gives `requesterPublic`.
+ * @param {Uint8Array | number[]} reply_key
+ * @returns {Uint8Array}
+ */
+export function requesterKeyHash(reply_key) {
+    const ptr0 = passArray8ToWasm0(reply_key, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.requesterKeyHash(ptr0, len0);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v2;
+}
+
+/**
+ * The reserved requester value of a request for a release in the clear.
+ * @returns {Uint8Array}
+ */
+export function requesterPublic() {
+    const ret = wasm.requesterPublic();
     var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
     return v1;

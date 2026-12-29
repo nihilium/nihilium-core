@@ -10,6 +10,7 @@
 //!   hybrid key lives in this image.
 //! - `POST /key/package`: fresh one-time keys for a set of commitments, wrapped and signed.
 //! - `POST /key/release`: the one-time private keys of a package, encrypted to the requester.
+//!   Only to the requester the condition path was proven for; see rule 3.
 //!
 //! A release happens only if all of this holds:
 //!
@@ -17,7 +18,9 @@
 //!    package body as associated data, and the openings match its commitments.
 //! 2. The package is for the chain of this image's policy.
 //! 3. The condition path starts with the opening step: the pinned OpeningVerifier, required to
-//!    hold, on exactly this package's commitments and the request's openings, verified at once.
+//!    hold, on exactly this package's commitments, the request's openings and the hash of the
+//!    request's reply key, verified at once. Later steps take the requester's key hash from
+//!    there, so a path proven for one requester does not verify for another reply key.
 //! 4. The path shows the package's reveal value published in a data stream, through the pinned
 //!    inclusion verifiers. (That the data stream is a registered one is the evaluator's rule.)
 //! 5. The path holds at the **finalized** head, evaluated by the in-process verifier against
@@ -25,6 +28,11 @@
 //!
 //! The reply is encrypted to the requester's one-time key and bound to the package and the
 //! request, so the operator relaying it learns nothing.
+//!
+//! One exception, chosen by the requester: a request with an empty reply key carries the
+//! reserved requester value "public" in its opening step, and its keys are returned in the
+//! clear, for posting on-chain in a forced execution. A path proven for a reply key can never
+//! be turned into such a request.
 
 use std::sync::Arc;
 
@@ -79,8 +87,11 @@ sol! {
     /// `POST /key/release`.
     #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
     struct ReleasePayload {
-        /// The one-time private keys, encrypted to the request's reply key.
+        /// The one-time private keys, encrypted to the request's reply key. When `clear` is
+        /// set: the 130 key bytes themselves.
         bytes reply;
+        /// The requester asked for a release in the clear (empty reply key).
+        bool clear;
         /// keccak256 of the released key material: what the operator's receipt states.
         bytes32 keysHash;
         bytes32 packageHash;
@@ -296,8 +307,8 @@ async fn release(State(inner): State<Arc<Inner>>, body: String) -> Response {
         Ok(o) => o,
         Err(e) => return error(StatusCode::FORBIDDEN, key_codes::NOT_OUR_PACKAGE, e.to_string()).into_response(),
     };
-    let reply_key = match seal::HybridPublic::from_bytes(&req.reply_key) {
-        Ok(k) => k,
+    let requester = match seal::Requester::from_reply_key(&req.reply_key) {
+        Ok(r) => r,
         Err(e) => return bad_request(format!("reply key: {e}")),
     };
     // 2. For this chain.
@@ -308,7 +319,7 @@ async fn release(State(inner): State<Arc<Inner>>, body: String) -> Response {
 
     // 3. and 4. The shape of the path.
     let steps: Vec<Step> = req.steps.into_iter().map(Step::from).collect();
-    if let Err(why) = check_opening_step(&steps, &opened, &openings, &pins) {
+    if let Err(why) = check_opening_step(&steps, &opened, &openings, &requester, &pins) {
         return error(StatusCode::UNPROCESSABLE_ENTITY, key_codes::BAD_PATH, why).into_response();
     }
     match anchored_datastreams(&steps, &pins) {
@@ -349,8 +360,9 @@ async fn release(State(inner): State<Arc<Inner>>, body: String) -> Response {
     };
 
     let package_hash = B256::from(opened.package_hash);
-    match opened.release(&reply_key, &req.request_hash.0, &mut OsRng) {
+    match opened.release(&requester, &req.request_hash.0, &mut OsRng) {
         Ok(r) => Enveloped::ok(ReleasePayload {
+            clear: r.clear,
             reply: r.reply.into(),
             keysHash: B256::from(r.keys_hash),
             packageHash: package_hash,
@@ -363,42 +375,41 @@ async fn release(State(inner): State<Arc<Inner>>, body: String) -> Response {
     }
 }
 
-/// The path must begin with the opening step on this package: prepared with the pinned
-/// verifier, required to hold, with the inputs and the proof that follow from the package and
-/// the request's openings, and verified before anything else can touch its inputs.
+/// The path must begin with the opening step on this package and this requester: prepared
+/// with the pinned verifier, required to hold, with the inputs and the proof that follow from
+/// the package, the request's openings and the requester, and verified before anything else
+/// can touch its inputs.
 fn check_opening_step(
     steps: &[Step],
     opened: &seal::OpenedRequest,
     openings: &seal::Openings,
+    requester: &seal::Requester,
     pins: &Pins,
 ) -> Result<(), &'static str> {
-    let c = &opened.body.commitments;
-    let expected_inputs: Vec<B256> = [
-        opened.reveal_value,
-        opened.unseal_root,
-        opened.metadata_root_hash,
-        c.c_rv,
-        c.c_root,
-        c.c_meta,
-        opened.body.nonce,
-    ]
-    .into_iter()
-    .map(B256::from)
-    .collect();
+    let expected_inputs: Vec<B256> = opened.opening_inputs(requester).into_iter().map(B256::from).collect();
     let expected_proof = [openings.rv_pre, openings.unseal_root, openings.metadata_root].concat();
     match steps {
         [Step::PrepareNextProof { verifier, must_be_true: true, public_inputs, proof }, Step::ChainProofVerify { .. }, ..] => {
             if *verifier != pins.opening_verifier {
                 return Err("the condition path does not start with the opening step");
             }
-            if *public_inputs != expected_inputs || proof.as_ref() != expected_proof.as_slice() {
+            if proof.as_ref() != expected_proof.as_slice()
+                || public_inputs.len() != expected_inputs.len()
+                || public_inputs[..REQUESTER_INPUT] != expected_inputs[..REQUESTER_INPUT]
+            {
                 return Err("the opening step is not on the openings of this package");
+            }
+            if public_inputs[REQUESTER_INPUT..] != expected_inputs[REQUESTER_INPUT..] {
+                return Err("the condition path was not proven for the reply key of this request");
             }
             Ok(())
         }
         _ => Err("the condition path does not start with the opening step"),
     }
 }
+
+/// The first opening input that depends on the requester (see `seal::opening_inputs`).
+const REQUESTER_INPUT: usize = 7;
 
 /// The verifier contracts the structural rules refer to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -568,7 +579,7 @@ mod tests {
     /// only the one output the next step reads.
     fn anchored(p: &Pins, stream: Address) -> Vec<Step> {
         vec![
-            prepare(p.opening_verifier, 7, true),
+            prepare(p.opening_verifier, seal::OPENING_INPUTS, true),
             verify(0b1),
             prepare(p.keccak_tree_entry, 2, true),
             pass(0, 0),
@@ -688,12 +699,52 @@ mod tests {
         assert!(serde_json::from_value::<StepJson>(unknown).is_err());
     }
 
+    /// The opening step must carry the requester the keys are released to.
+    #[test]
+    fn the_opening_step_names_the_requester() {
+        let p = policy();
+        let keys = seal::ProcessorKeys::from_seeds(&[1; 32], &[2; 32]);
+        let openings = seal::Openings { rv_pre: [3; 32], unseal_root: [4; 32], metadata_root: [5; 32] };
+        let package = keys.create_package(1, [9; 20], openings.commitments(), &mut OsRng);
+        let opened = keys.open_request(&package.body.to_bytes(), &package.wrapped, &openings).unwrap();
+        let alice = seal::Requester::key(seal::reply_keygen(&mut OsRng).public());
+        let mallory = seal::Requester::key(seal::reply_keygen(&mut OsRng).public());
+
+        let path = |requester: &seal::Requester| {
+            vec![
+                Step::PrepareNextProof {
+                    verifier: p.opening_verifier,
+                    must_be_true: true,
+                    public_inputs: opened.opening_inputs(requester).into_iter().map(B256::from).collect(),
+                    proof: [openings.rv_pre, openings.unseal_root, openings.metadata_root].concat().into(),
+                },
+                verify(0b1),
+            ]
+        };
+        let check =
+            |steps: &[Step], requester: &seal::Requester| check_opening_step(steps, &opened, &openings, requester, &p);
+
+        assert_eq!(check(&path(&alice), &alice), Ok(()));
+        assert_eq!(check(&path(&seal::Requester::Public), &seal::Requester::Public), Ok(()));
+        // the same proofs with another reply key, or turned into a release in the clear
+        let not_for_this_key = Err("the condition path was not proven for the reply key of this request");
+        assert_eq!(check(&path(&alice), &mallory), not_for_this_key);
+        assert_eq!(check(&path(&alice), &seal::Requester::Public), not_for_this_key);
+        assert_eq!(check(&path(&seal::Requester::Public), &alice), not_for_this_key);
+        // the seven inputs of the old opening step alone
+        let mut short = path(&alice);
+        if let Step::PrepareNextProof { public_inputs, .. } = &mut short[0] {
+            public_inputs.truncate(7);
+        }
+        assert_eq!(check(&short, &alice), Err("the opening step is not on the openings of this package"));
+    }
+
     #[test]
     fn malformed_paths_are_errors() {
         let p = policy();
         assert!(anchored_datastreams(&[verify(0)], &p).is_err());
         assert!(anchored_datastreams(&[pass(0, 0)], &p).is_err());
-        assert!(anchored_datastreams(&[prepare(p.opening_verifier, 7, true), pass(0, 5)], &p).is_err());
+        assert!(anchored_datastreams(&[prepare(p.opening_verifier, seal::OPENING_INPUTS, true), pass(0, 5)], &p).is_err());
         let huge = Step::ValidateDataRoot { datastream: Address::ZERO, output_signal_index: U256::MAX };
         assert!(anchored_datastreams(&[huge], &p).is_err());
     }

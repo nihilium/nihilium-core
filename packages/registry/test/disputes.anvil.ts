@@ -32,6 +32,7 @@ import {
   Processor, LocalKeyBackend, DataStream, Persistence, NihiliumSealingClient, NihiliumUnsealingClient, WrongReleaseError,
   InMemorySealingStateStore, InMemoryUnsealingStateStore, createRevealOnlyCollection, deployedProtocolContracts, NETWORK_IDS,
   utils, vaultPublicKeyFor, encryptForVault,
+  isPublicRequest, OPENING_REQUESTER_SIGNAL, requesterPublic,
 } from "@nihilium-pq/core";
 import { ProcessorClient, SlashingClient, hybridKeyId, processorRegistryAbi } from "../src";
 
@@ -226,10 +227,25 @@ async function main() {
     // ---------------------------------------------------------------- 4. refusal and forced execution
     const withRefuser = unsealer();
     await assert.rejects(withRefuser.start_unsealing([0, 2]), /no answer/);
-    const request = await withRefuser.build_unseal_request(2);
+    // A did answer: the client holds A's keys rightfully from here on (used in part 5).
+    const keysOfA = withRefuser.save_unsealing_state().per_processor.find((r) => r.processor_index === 0)!.released_keys!;
+    assert.equal(getBytes(keysOfA).length, 130);
+
+    // The request C ignored was made for the client's reply key. Its keys can go to that key only,
+    // so it cannot be forced on-chain: not by the client, and not by anyone who saw it.
+    const ignored = await withRefuser.build_unseal_request(2);
+    assert.equal(isPublicRequest(ignored), false);
     const pkgC = sealed.packages[2].private_package.package;
     const forced = await client.openForcedExecution({ body: pkgC.body, commitmentSignature: pkgC.commitment_signature });
     assert.equal((await client.getCase(forced)).status, "replaying");
+    await assert.rejects(client.replayPath(forced, ignored), /a forced execution needs a path proven for a release in the clear/);
+    await assert.rejects(processors[2].release_for_chain(ignored), /Only a request for a release in the clear/);
+    assert.equal((await client.getCase(forced)).steps, 0n);
+
+    // So the client proves its path again, for a release in the clear, and replays that.
+    const request = await withRefuser.build_unseal_request(2, { public: true });
+    assert.equal(isPublicRequest(request), true);
+    assert.equal(request.public_signals[0][OPENING_REQUESTER_SIGNAL], requesterPublic());
     await client.replayPath(forced, request);
     const due = await client.getCase(forced);
     assert.equal(due.status, "keys_due");
@@ -255,11 +271,11 @@ async function main() {
     // ---------------------------------------------------------------- 5. early release claim, defended
     // The client holds A's key rightfully: it unsealed through A above. It claims an early release anyway.
     const pkgA = sealed.packages[0].private_package.package;
-    const keysOfA = await processors[0].release_for_chain(servedByA[servedByA.length - 1]);
     const claim = await client.claimEarlyRelease({ body: pkgA.body, commitmentSignature: pkgA.commitment_signature },
       hexlify(getBytes(keysOfA).slice(0, 66)), false);
     assert.equal((await client.getCase(claim)).prover, endpoints[0].server_address);
-    // A answers with the request it stored when it released.
+    // A answers with the request it stored when it released: one made for the client's reply key.
+    assert.equal(isPublicRequest(servedByA[servedByA.length - 1]), false);
     const operatorA = slashing(KEYS[2]);
     await operatorA.replayPath(claim, servedByA[servedByA.length - 1]);
     assert.equal((await client.getCase(claim)).status, "dismissed");

@@ -65,19 +65,21 @@ It is not part of the repository's root workspace or the npm workspaces.
 |---|---|
 | `GET /key/identity` | The hybrid verifying key and its id. The envelope is signed by the enclave's attested key, so a client that verifies the envelope and its quote knows the hybrid key lives in this image. |
 | `POST /key/package` | Fresh one-time P-521 and ML-KEM-1024 keys for a set of commitments, wrapped and signed. |
-| `POST /key/release` | The one-time private keys of a package, encrypted to the requester's reply key. |
+| `POST /key/release` | The one-time private keys of a package, encrypted to the requester's reply key: the key the condition path was proven for, and no other. |
 
 A release happens only if all of this holds, checked by the enclave itself:
 
 1. The package is this enclave's (its wrapped keys open under the storage key with the body as associated data) and the request's openings are the package's.
 2. The package is for the chain of the image's policy.
-3. The condition path starts with the opening step: the pinned OpeningVerifier, required to hold, on exactly this package's commitments, verified before anything else can touch its inputs.
+3. The condition path starts with the opening step: the pinned OpeningVerifier, required to hold, on exactly this package's commitments and the hash of the request's reply key, verified before anything else can touch its inputs. Later steps can take that hash from there, so a path with a step only its requester could produce does not verify for another reply key: the operator in front of the enclave cannot resend a request it has seen with a key of its own. A path of public steps only has no such step and can be redone by whoever has seen its openings.
 4. The path shows the package's reveal value published in a data stream, through the pinned inclusion verifiers (entry hash, round tree, value tree, accumulator). That the data stream is registered is the evaluator's rule.
 5. The path holds at the **finalized** head and its hash is under the package's unseal root.
 
+A request with an empty reply key asks for a release in the clear (for a forced execution, where the keys are posted on-chain). It is served only if its path was proven for the reserved requester value that stands for that; the answer then carries `clear: true` and the 130 key bytes. A path proven for a reply key can never be answered this way.
+
 The four verifier addresses are part of the measured policy (`opening_verifier`, `keccak_tree_entry`, `merkle_tree_proof`, `top_level_merkle_proof`); a policy without them is not release-ready and releases nothing.
 
-**Status.** The key routes are served by `dev` builds only, with key material drawn at boot. A restart loses it, and with it every package issued before. A release image serves no key routes until the enclave can recover its keys across restarts (key persistence through recovery seals: not built). The Sepolia policy does not pin the four verifiers yet: `OpeningVerifier` is not deployed there.
+**Status.** The key routes are served by `dev` builds only, with key material drawn at boot. A restart loses it, and with it every package issued before. A release image serves no key routes until the enclave can recover its keys across restarts (key persistence through recovery seals: not built). The Sepolia policy pins the four verifiers (`OpeningVerifier` `0x52D3…3F13`, deployed 2026-12-29); no image built from it has been proposed to the ImageRegistry.
 
 ## Decisions (agreed) and deviations from spec v0.3
 

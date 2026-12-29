@@ -24,9 +24,15 @@ import {
   hexlify,
   keccak256,
   toBeHex,
+  toUtf8Bytes,
   zeroPadValue,
 } from "ethers";
 import { rpcProvider } from "./provider";
+
+/** Position of the requester key hash among the public signals of the opening step. */
+const OPENING_REQUESTER_SIGNAL = 7;
+/** The requester value of a path proven for a release in the clear (OpeningVerifier.REQUESTER_PUBLIC). */
+const REQUESTER_PUBLIC = BigInt(keccak256(toUtf8Bytes("NIHILIUM-v0.6/requester/public"))) >> 8n;
 import { slashingAuthorityAbi } from "./abis";
 
 export interface SlashingClientConfig {
@@ -185,6 +191,9 @@ export class SlashingClient {
   /**
    * Start a forced execution against a processor that does not answer an unseal request. Posts
    * the forced-execution bond. The caller then replays its condition path (`replayPath`).
+   *
+   * The path must be one proven for a release in the clear: the keys end up on-chain, readable
+   * by everyone, and a processor can only post keys for a request that asked for that.
    */
   async openForcedExecution(pkg: PackageEvidence): Promise<bigint> {
     const bond = await this.contract.forcedExecutionBond() as bigint;
@@ -230,6 +239,13 @@ export class SlashingClient {
   async replayPath(caseId: bigint, path: PathReplay): Promise<void> {
     if (path.proofs.length !== path.public_signals.length) {
       throw new Error("SlashingClient: one list of public signals per proof is required");
+    }
+    // Checked here before anything is sent: the contract refuses it in the first action.
+    if ((await this.getCase(caseId)).kind === "forced_execution"
+      && BigInt(path.public_signals[0]?.[OPENING_REQUESTER_SIGNAL] ?? 0) !== REQUESTER_PUBLIC) {
+      throw new Error("SlashingClient: a forced execution needs a path proven for a release in the clear. "
+        + "The keys of a request made for a reply key go to that key only; build the request again for a "
+        + "release in the clear (NihiliumUnsealingClient.build_unseal_request with { public: true }).");
     }
     let proofIndex = -1;
     for (const action of path.unseal_proof_actions) {

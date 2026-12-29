@@ -81,6 +81,8 @@ export abstract class ZKPassportClaimModule extends UnsealConditionModule {
                 user_input: false,
                 description: "Random value the passport proof's custom_data must be bound to; comes from a randomness source",
                 required: true,
+                // Left unwired: this package's reveal value bound to the requester's key.
+                request_input: "bound_reveal_value",
             },
             merkle_data_commitment: {
                 type_order: ["String"],
@@ -89,6 +91,10 @@ export abstract class ZKPassportClaimModule extends UnsealConditionModule {
                 required: true,
             },
         };
+
+        // A passport proof needs the passport, and carries `random_value` as its bound data: fed by a
+        // request-scoped value it only verifies for the requester's key.
+        this.replay_protection = { kind: "authenticates", inputs: ["random_value"], fixed_inputs: ["merkle_data_commitment"] };
 
         // Order matters: a proof can only reference signals from proofs added before it.
         this.zkPassportProof = proofLibrary.getProof(options.proofKey);
@@ -225,15 +231,19 @@ export abstract class ZKPassportClaimModule extends UnsealConditionModule {
 
     /**
      * The bound value is protocol context, not application input, so the application never has to
-     * thread it through. It is whatever the collection binds `random_value` to -- the opening
-     * module's anchored reveal_value when this module sits directly behind it, or a HashTie's
-     * tied_hash when one is interposed. Read from the graph rather than assumed, for the same
-     * reason HashTieModule reads its tied_value: the chain substitutes the bound value into the
-     * FormatBoundData signal at verify time, so proving over a different one cannot verify.
+     * thread it through. It is whatever the collection binds `random_value` to -- by default the
+     * opening module's bound_reveal_value, or a HashTie's tied_hash when one is interposed. Read
+     * from the graph rather than assumed, for the same reason HashTieModule reads its tied_value:
+     * the chain substitutes the bound value into the FormatBoundData signal at verify time, so
+     * proving over a different one cannot verify.
      */
     override async produce(ctx: ProofProductionContext, inputs: ZKPassportProductionInputs): Promise<ModuleProof> {
+        if (ctx.bound_inputs?.random_value === undefined) {
+            throw new Error(this.name + ": nothing is bound to random_value. Wire it to an output of the opening module "
+                + "(bound_reveal_value) or to the tied_hash of a hash tie.");
+        }
         return this.produce_proofs(
-            ctx.bound_inputs?.random_value ?? ctx.seal.public_package.reveal_value,
+            ctx.bound_inputs.random_value,
             inputs.commitments,
             inputs.zkpassport_proof,
             inputs.zkpassport_signals,

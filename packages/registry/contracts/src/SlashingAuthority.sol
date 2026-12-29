@@ -33,6 +33,13 @@ import "./Interfaces.sol";
 /// The on-chain replay drives ChainedProofV2 step by step, exactly as a processor replays a
 /// request off-chain. The first step is always the opening step on the package's commitments.
 ///
+/// The opening step also names who the keys go to: the hash of the requester's reply key, which
+/// later steps of the path can be bound to. A processor releases only to that key, so the keys
+/// of a path proven for a reply key cannot be posted here by anyone. A forced execution
+/// therefore needs a path proven for the reserved requester value that stands for "in the
+/// clear": the requester builds it for this purpose and thereby consents to publication. An
+/// early-release defence replays the request the processor served, whoever it was for.
+///
 /// Bonds. An early-release claim and a forced execution each make the processor spend gas on an
 /// answer, and anyone who unsealed rightfully holds what it takes to open one. So the claimant
 /// posts a bond: it goes to the processor when the processor answers, and back to the claimant
@@ -73,12 +80,16 @@ contract SlashingAuthority is ReentrancyGuard {
 
     // ------------------------------------------------------------------ opening step
 
-    uint256 private constant OPENING_INPUTS = 7;
+    uint256 private constant OPENING_INPUTS = 10;
     uint256 private constant OPENING_UNSEAL_ROOT = 1;
     uint256 private constant OPENING_C_RV = 3;
     uint256 private constant OPENING_C_ROOT = 4;
     uint256 private constant OPENING_C_META = 5;
     uint256 private constant OPENING_NONCE = 6;
+    uint256 private constant OPENING_REQUESTER = 7;
+
+    /// @dev The requester value of a path proven for a release in the clear (see OpeningVerifier).
+    bytes32 public constant REQUESTER_PUBLIC = bytes32(uint256(keccak256("NIHILIUM-v0.6/requester/public")) >> 8);
 
     // ------------------------------------------------------------------ configuration
 
@@ -302,7 +313,9 @@ contract SlashingAuthority is ReentrancyGuard {
     ///   validate_data_root   publicInputs = [datastream, outputIndex]
     ///
     /// The first two actions must be the opening step on this package's commitments: prepared
-    /// with the pinned opening verifier, required to hold, and verified at once.
+    /// with the pinned opening verifier, required to hold, and verified at once. In a forced
+    /// execution the opening step must name the requester value for a release in the clear:
+    /// only keys of such a request can be posted on-chain.
     function replay(uint256 caseId, string calldata action, bytes calldata rawBytes, bytes32[] calldata publicInputs)
         external
         nonReentrant
@@ -322,6 +335,10 @@ contract SlashingAuthority is ReentrancyGuard {
                 publicInputs[2 + OPENING_C_RV] == c.cRv && publicInputs[2 + OPENING_C_ROOT] == c.cRoot
                     && publicInputs[2 + OPENING_C_META] == c.cMeta && publicInputs[2 + OPENING_NONCE] == c.nonce,
                 "SlashingAuthority: the opening step is not on this package"
+            );
+            require(
+                c.kind != CaseKind.FORCED_EXECUTION || publicInputs[2 + OPENING_REQUESTER] == REQUESTER_PUBLIC,
+                "SlashingAuthority: a forced execution needs a path proven for a release in the clear"
             );
             c.unsealRoot = publicInputs[2 + OPENING_UNSEAL_ROOT];
         } else if (c.steps == 1) {

@@ -55,7 +55,26 @@ function roundTrip(seal, label) {
     same(opened.revealValue, seal.revealValue(o.rvPre, packages[i].nonce));
     assert.equal(opened.revealValue[0], 0, "the reveal value is below 2^248");
     same(opened.metadataRootHash, seal.metadataRootHash(o.metadataRoot));
+    // the opening step carries the requester: the last three of its ten inputs depend on the reply key
+    const inputs = opened.openingInputs(replyPublic);
+    assert.equal(inputs.length, 320);
+    same(inputs, seal.openingInputs(packages[i].body, o.rvPre, o.unsealRoot, o.metadataRoot, replyPublic));
+    same(inputs.slice(0, 32), opened.revealValue);
+    same(inputs.slice(224, 256), seal.requesterKeyHash(replyPublic));
+    const inClear = opened.openingInputs(new Uint8Array(0));
+    same(inClear.slice(0, 224), inputs.slice(0, 224));
+    same(inClear.slice(224, 256), seal.requesterPublic());
+    same(seal.requesterKeyHash(new Uint8Array(0)), seal.requesterPublic());
+    assert.notEqual(hexlify(inClear.slice(224)), hexlify(inputs.slice(224)));
+    if (i === 0) {
+      // an empty reply key releases in the clear
+      const again = p.keys.openRequest(packages[i].body, packages[i].wrapped, o.rvPre, o.unsealRoot, o.metadataRoot);
+      const clear = again.release(new Uint8Array(0), requestHash);
+      assert.equal(clear.clear, true);
+      assert.equal(seal.checkReleased(clear.reply, packages[i].body), 3);
+    }
     const release = opened.release(replyPublic, requestHash);
+    assert.equal(release.clear, false);
     assert.throws(() => opened.release(replyPublic, requestHash), "a request releases once");
     const keys = seal.openReply(replySecret, packages[i].body, requestHash, release.reply);
     assert.equal(seal.checkReleased(keys, packages[i].body), 3);

@@ -9,11 +9,26 @@ import type { ProcessorEndpoint, SingleSealStoragePackage } from "../../../types
 
 
 export type IOType = "Timestamp" | "BigInt" | "Number" | "String" | "HexString" | "Randomness" | "Other" | "Boolean" | IOType[];
+/**
+ * The values of the opening step that exist only once an unseal request is built: the hash of the
+ * key the requester wants the released keys encrypted to, and that hash bound to this package's
+ * reveal value or to the seal's metadata root (see OpeningVerifier.sol, inputs 7 to 9).
+ */
+export type RequestInput = "requester_key_hash" | "bound_reveal_value" | "bound_metadata_root_hash";
+export const REQUEST_INPUTS: RequestInput[] = ["requester_key_hash", "bound_reveal_value", "bound_metadata_root_hash"];
+
 export type IO = {
     type_order: IOType[];
     user_input: boolean;
     description: string;
     required: boolean;
+    /**
+     * A request-scoped input: not supplied by the user and not fixed at sealing, but created per
+     * unseal request. When a collection leaves this input unwired, it is wired to the named output
+     * of the path's opening module (`UnsealConditionCollection.wireRequestInputs`). An explicit
+     * edge to this input wins. Only meaningful with `user_input: false`.
+     */
+    request_input?: RequestInput;
 }
 export type ModuleOutput = {
     type_order: IOType[];
@@ -32,7 +47,34 @@ export type ModuleOutput = {
      * difference between one ZK proof per seal and one per processor.
      */
     per_processor?: boolean;
+    /**
+     * This output carries a request-scoped value (see `RequestInput`): it is known only when an
+     * unseal request is built. Set on the opening module's three requester outputs.
+     */
+    request_scoped?: boolean;
 }
+
+/**
+ * How a module relates to the requester's key, which decides whether a condition path can be
+ * replayed by someone who has seen a request (a relay, or the operator in front of an enclave).
+ *
+ * - `none`: a pure function of public data. Anyone can redo it for another key.
+ * - `authenticates`: the proof needs a secret or a credential that is not in the request (an email
+ *   from the owner, a passport, a private key), and it is bound to the listed `inputs`. Such a
+ *   module protects a path when one of those inputs is fed by a request-scoped value. `fixed_inputs`
+ *   are inputs that say *who* is authenticated (a signer address): they must be fixed at sealing,
+ *   or anyone could authenticate as themselves.
+ * - `transfers`: the requester proves knowledge of a secret and so binds `inputs` to `outputs` (a
+ *   hash tie: `tied_value` to `tied_hash`). Alone it protects nothing, because anyone can make a
+ *   fresh one; it carries the binding to an `authenticates` module that consumes one of `outputs`.
+ *
+ * This is a declaration by the module's author, not something the protocol checks.
+ */
+export type ReplayProtection =
+    | { kind: "none" }
+    | { kind: "authenticates"; inputs: string[]; fixed_inputs?: string[] }
+    | { kind: "transfers"; inputs: string[]; outputs: string[] };
+
 export type IOMap = {
     [key: string]: IO;
 }
@@ -334,6 +376,14 @@ export type ProofProductionContext = {
     /** Contract addresses a module needs at production time, e.g. a verifier named in a public signal. */
     address_map?: AddressMap;
     /**
+     * The key the released keys are to be encrypted to (hex, 1701 bytes), the same for every
+     * processor of one unseal session; "0x" asks for a release in the clear. The opening module
+     * puts its hash into the opening step. Required by the opening module.
+     */
+    reply_key?: string;
+    /** The hash of `reply_key` as the opening step carries it (`requesterKeyHash`), for modules that want it while producing. */
+    requester_key_hash?: string;
+    /**
      * The values the chain will substitute into this module's `user_input: false` inputs at verify
      * time, keyed by the module's own input name.
      *
@@ -358,6 +408,8 @@ export abstract class UnsealConditionModule {
      * because each processor has a different reveal value
      */    
     public requires_unique_proof_per_processor: boolean = false;
+    /** How this module relates to the requester's key; see `ReplayProtection`. */
+    public replay_protection: ReplayProtection = { kind: "none" };
     public name: string = "";
     public short_description: string = "";
     public description: string = "";

@@ -41,6 +41,12 @@ contract SlashingAuthorityTest is Test {
     bytes32 private constant TAG_META = keccak256("NIHILIUM-v0.6/meta");
     bytes32 private constant TAG_REVEAL = keccak256("NIHILIUM-v0.6/reveal");
     bytes32 private constant TAG_METADATA_ROOT_HASH = keccak256("NIHILIUM-v0.6/metadata-root-hash");
+    bytes32 private constant TAG_BOUND_RV = keccak256("NIHILIUM-v0.6/bound-rv");
+    bytes32 private constant TAG_BOUND_META = keccak256("NIHILIUM-v0.6/bound-meta");
+    /// The requester value of a path proven for a release in the clear.
+    bytes32 private constant REQUESTER_PUBLIC = bytes32(uint256(keccak256("NIHILIUM-v0.6/requester/public")) >> 8);
+    /// The hash of some requester's reply key: any value below 2^248.
+    bytes32 private constant SOME_REQUESTER = bytes32(uint256(keccak256("a reply key")) >> 8);
 
     ChainedProofV2 internal chainedProof;
     OpeningVerifier internal opening;
@@ -169,8 +175,17 @@ contract SlashingAuthorityTest is Test {
         p[1] = sibling1;
     }
 
-    function _openingInputs(bytes memory b, bytes32 unsealRoot, bytes32 preimage) internal view returns (bytes32[] memory in_) {
-        in_ = new bytes32[](9);
+    /// The opening step of a path proven for a release in the clear, which every kind of case accepts.
+    function _openingInputs(bytes memory b, bytes32 unsealRoot, bytes32 preimage) internal view returns (bytes32[] memory) {
+        return _openingInputsFor(b, unsealRoot, preimage, REQUESTER_PUBLIC);
+    }
+
+    function _openingInputsFor(bytes memory b, bytes32 unsealRoot, bytes32 preimage, bytes32 requester)
+        internal
+        view
+        returns (bytes32[] memory in_)
+    {
+        in_ = new bytes32[](12);
         in_[0] = bytes32(uint256(uint160(address(opening))));
         in_[1] = bytes32(uint256(1));
         in_[2] = bytes32(uint256(keccak256(abi.encodePacked(TAG_REVEAL, preimage, _nonce()))) >> 8);
@@ -188,6 +203,17 @@ contract SlashingAuthorityTest is Test {
         in_[6] = cRoot;
         in_[7] = cMeta;
         in_[8] = _nonce();
+        in_[9] = requester;
+        in_[10] = bytes32(uint256(keccak256(abi.encodePacked(TAG_BOUND_RV, in_[2], requester))) >> 8);
+        in_[11] = bytes32(uint256(keccak256(abi.encodePacked(TAG_BOUND_META, in_[4], requester))) >> 8);
+    }
+
+    /// The public inputs of the proof itself: a replay's inputs without the verifier and the flag.
+    function _tail(bytes32[] memory in_) internal pure returns (bytes32[] memory out) {
+        out = new bytes32[](in_.length - 2);
+        for (uint256 i = 0; i < out.length; i++) {
+            out[i] = in_[i + 2];
+        }
     }
 
     function _one(uint256 v) internal pure returns (bytes32[] memory a) {
@@ -204,9 +230,16 @@ contract SlashingAuthorityTest is Test {
 
     /// Replays the good path as `prover` and concludes.
     function _replayGoodPath(uint256 caseId, address prover) internal {
+        _replayGoodPathFor(caseId, prover, REQUESTER_PUBLIC);
+    }
+
+    /// The good path of a request made for `requester`.
+    function _replayGoodPathFor(uint256 caseId, address prover, bytes32 requester) internal {
         bytes32 root = _unsealRoot(_goodPathHash());
         vm.startPrank(prover);
-        authority.replay(caseId, "prepare_next_proof", abi.encodePacked(rvPre, root, metadataRoot), _openingInputs(body, root, rvPre));
+        authority.replay(
+            caseId, "prepare_next_proof", abi.encodePacked(rvPre, root, metadataRoot), _openingInputsFor(body, root, rvPre, requester)
+        );
         authority.replay(caseId, "chain_proof_verify", "", _one(0));
         authority.replay(caseId, "prepare_next_proof", "", _prepare(address(alwaysTrue), true));
         authority.replay(caseId, "chain_proof_verify", "", _one(0));
@@ -598,6 +631,36 @@ contract SlashingAuthorityTest is Test {
         assertEq(authority.owed(claimant), FORCED_BOND);
         authority.slash(processor, address(0));
         assertEq(rewards.balance, STAKE);
+    }
+
+    function test_forcedExecution_needsAPathProvenForAReleaseInTheClear() public {
+        assertEq(authority.REQUESTER_PUBLIC(), REQUESTER_PUBLIC);
+        assertEq(opening.REQUESTER_PUBLIC(), REQUESTER_PUBLIC);
+        vm.prank(claimant);
+        uint256 caseId = authority.openForcedExecution{value: FORCED_BOND}(body, commitment);
+        bytes32 root = _unsealRoot(_goodPathHash());
+        bytes memory openingProof = abi.encodePacked(rvPre, root, metadataRoot);
+
+        // A request made for a reply key: its keys go to that key only, so nobody can be made to
+        // post them. This is also what stops a second party that saw such a request from forcing
+        // its keys into the open.
+        bytes32[] memory forAKey = _openingInputsFor(body, root, rvPre, SOME_REQUESTER);
+        assertTrue(opening.verify(openingProof, _tail(forAKey)));
+        vm.prank(claimant);
+        vm.expectRevert("SlashingAuthority: a forced execution needs a path proven for a release in the clear");
+        authority.replay(caseId, "prepare_next_proof", openingProof, forAKey);
+
+        _replayGoodPath(caseId, claimant);
+        assertEq(uint256(_status(caseId)), uint256(SlashingAuthority.CaseStatus.KEYS_DUE));
+    }
+
+    function test_earlyRelease_defendedWithTheRequestThatWasServed_whoeverItWasFor() public {
+        vm.prank(claimant);
+        uint256 caseId = authority.claimEarlyRelease{value: EARLY_BOND}(body, commitment, x, false);
+        // the processor replays the request it served, which was made for some requester's reply key
+        _replayGoodPathFor(caseId, processor, SOME_REQUESTER);
+        assertEq(uint256(_status(caseId)), uint256(SlashingAuthority.CaseStatus.DISMISSED));
+        assertFalse(authority.condemned(processor));
     }
 
     function test_forcedExecution_requestNeverShown_costsTheClaimant() public {

@@ -9,8 +9,17 @@ export class OpenedRequest {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Unsealing, second half. Call only after the chained proof has been verified. Can be
-     * called once.
+     * The ten public inputs (32 bytes each, concatenated) the opening step of this request
+     * must carry for `reply_key` (empty: a release in the clear). The caller compares them
+     * with the first step of the condition path, verifies the path, and releases to the same
+     * `reply_key`.
+     */
+    openingInputs(reply_key: Uint8Array | number[]): Uint8Array;
+    /**
+     * Unsealing, second half. Call only after the chained proof has been verified with
+     * `openingInputs(reply_key)` as the inputs of its first step. Can be called once.
+     *
+     * An empty `reply_key` releases in the clear; see `Release.clear`.
      */
     release(reply_key: Uint8Array | number[], request_hash: Uint8Array | number[]): Release;
     readonly metadataRootHash: Uint8Array;
@@ -77,11 +86,16 @@ export class Release {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * The request asked for a release in the clear (empty reply key).
+     */
+    readonly clear: boolean;
+    /**
      * What the release receipt states.
      */
     readonly keysHash: Uint8Array;
     /**
-     * The released keys, encrypted to the requester's reply key.
+     * The released keys, encrypted to the requester's reply key. When `clear` is set: the 130
+     * key bytes themselves.
      */
     readonly reply: Uint8Array;
 }
@@ -129,6 +143,12 @@ export function metadataRootHash(metadata_root: Uint8Array | number[]): Uint8Arr
 export function openReply(reply_secret: Uint8Array | number[], body: Uint8Array | number[], request_hash: Uint8Array | number[], reply: Uint8Array | number[]): Uint8Array;
 
 /**
+ * The ten public inputs of the opening step (32 bytes each, concatenated) for a package, the
+ * openings a request claims for it, and the request's reply key (empty: a release in the clear).
+ */
+export function openingInputs(body: Uint8Array | number[], rv_pre: Uint8Array | number[], unseal_root: Uint8Array | number[], metadata_root: Uint8Array | number[], reply_key: Uint8Array | number[]): Uint8Array;
+
+/**
  * The digest the staked Ethereum identity signs to commit to a package.
  */
 export function packageDigest(chain_id: bigint, package_hash: Uint8Array | number[]): Uint8Array;
@@ -151,6 +171,17 @@ export function recoverVaultSeed(seal_ciphertext: Uint8Array | number[], package
  * A fresh reply key pair for one unsealing request: private (130 bytes) then public (1701).
  */
 export function replyKeygen(): Uint8Array;
+
+/**
+ * What the opening step of a condition path carries for the key a request asks its reply to
+ * (248 bits). An empty `reply_key` asks for a release in the clear and gives `requesterPublic`.
+ */
+export function requesterKeyHash(reply_key: Uint8Array | number[]): Uint8Array;
+
+/**
+ * The reserved requester value of a request for a release in the clear.
+ */
+export function requesterPublic(): Uint8Array;
 
 /**
  * The reveal value `RV` (248 bits) that must be published in the datastream before unsealing.

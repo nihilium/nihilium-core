@@ -99,6 +99,11 @@ export class NihiliumClient {
         payment?: nhsdk.PaymentProvider;
         /** The chain the unseal conditions are evaluated on. Defaults to the client's network. */
         chainId?: number | bigint;
+        /**
+         * Refuse to seal unless every condition path of the template is protected against replay
+         * (see `allPathsReplayProtected`). Default false: the client only warns (`onWarning`).
+         */
+        requireReplayProtection?: boolean;
     }): Promise<nhsdk.NihiliumSealingClient> {
         if ((opts.threshold === undefined) === (opts.access === undefined)) {
             throw new Error("Give either a threshold or an access structure");
@@ -120,7 +125,10 @@ export class NihiliumClient {
             [dataStream],
             opts.template,
             opts.access ?? opts.threshold!,
-            { chainId: opts.chainId ?? this.network, paymentProvider: opts.payment },
+            {
+                chainId: opts.chainId ?? this.network, paymentProvider: opts.payment,
+                require_replay_protection: opts.requireReplayProtection,
+            },
         );
     }
 

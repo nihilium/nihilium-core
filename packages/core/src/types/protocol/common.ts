@@ -141,6 +141,9 @@ export type UnsealConditionTemplateExport = {
  * What the client keeps for one processor. Everything needed to unseal through that processor:
  * its signed package, and the openings of the three commitments in it.
  *
+ * The opening step of a condition path is not stored: its public signals depend on the reply key
+ * of the unseal request, so it is built when a request is (`openingProof`, `openingPublicSignals`).
+ *
  * Not to be used directly, use it through the NihiliumSeal type.
  * */
 export type SingleShareSealPrivatePackage = {
@@ -148,10 +151,6 @@ export type SingleShareSealPrivatePackage = {
     package: SealResponse,
     /** The values the package's commitments open to. Revealing `rv_pre` starts an unseal. */
     openings: Openings,
-    /** Proof bytes of the opening step of every condition path: `rv_pre || unseal_root || metadata_root`. */
-    proof: HexString,
-    /** Public signals of the opening step, in OpeningVerifier order. */
-    public_signals: HexString[],
     /** Decimal string; the value that must be published in a datastream before unsealing. */
     reveal_value: string,
     unseal_condition_root?: HexString,

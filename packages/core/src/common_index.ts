@@ -34,6 +34,7 @@ export { NihiliumUnsealingClient, NihiliumUnsealingStatus, WrongReleaseError } f
 // receipt, or the evidence of a wrong release outside the clients.
 export {
     sealDomain, SEAL_PACKAGE_TYPES, RELEASE_RECEIPT_TYPES, openingProof, openingPublicSignals, unsealRequestHash, pathProofRoot,
+    requesterKeyHash, requesterPublic, isPublicRequest, PUBLIC_REPLY_KEY, OPENING_REQUESTER_SIGNAL,
 } from './lib/seal/codec'
 export { anchoredDataStreams } from './lib/seal/anchor'
 export type { AnchorVerifiers } from './lib/seal/anchor'
@@ -96,6 +97,11 @@ export { createRevealOnlyCollection } from './lib/unseal_conditions/templates/re
 // Parse a stored unseal template into an UnsealConditionTemplate. Exposed as a top-level
 // export because it is needed early in the unseal flow. Also available as `types.from_json`.
 export { from_json as collection_from_json } from './lib/unseal_conditions/collections/UnsealConditionTemplate';
+// Whether a template's condition paths can be replayed for another reply key by someone who has
+// seen a request; for a user interface to warn before sealing.
+export { allPathsReplayProtected, templateReplayProtection } from './lib/unseal_conditions/collections/types';
+export type { PathReplayProtection } from './lib/unseal_conditions/collections/types';
+export type { SealWarning } from './lib/client/types';
 export {EmpheralMerkleTreeWrapper} from './lib/contract_wrappers/EmpheralMerkleTreeWrapper';
 
 

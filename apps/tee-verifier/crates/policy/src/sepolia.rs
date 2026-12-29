@@ -1,8 +1,9 @@
 //! Sepolia (chain 11155111) policy.
 //!
 //! Contract pins verified against Sepolia (`cast codehash`, two nodes): ChainedProofV2, the
-//! condition registry and the ImageRegistry on 2026-12-15; the v0.6 DatastreamRegistry, the
-//! OpeningVerifier and the three verifiers of the reveal-value anchor on 2026-12-24.
+//! condition registry and the ImageRegistry on 2026-12-15; the v0.6 DatastreamRegistry and the
+//! three verifiers of the reveal-value anchor on 2026-12-24; the OpeningVerifier (the one whose
+//! step carries the requester key hash, 10 public inputs) on 2026-12-29.
 //! `ws_checkpoint` is the finalized beacon root of 2026-12-15; refresh it with
 //! `cargo xtask checkpoint` before every release (it must be younger than
 //! `max_checkpoint_age_secs` when the image boots).
@@ -39,7 +40,7 @@ pub fn policy() -> PolicyConfig {
         ),
         // Step 0 of every condition path, and the verifiers through which a path must prove
         // its reveal value in a data stream.
-        opening_verifier: address!("8b41fB54555038262B097F38657B9f5688D223bE"),
+        opening_verifier: address!("52D370b5c473063B9A07c6e48a177b27166E3F13"),
         keccak_tree_entry: address!("21cbc7Df4006a987b6414680Df4dd7dDfc96937E"),
         merkle_tree_proof: address!("6F8472a4d1f1c02b2B6811Bb5f68CBFd9aE76246"),
         top_level_merkle_proof: address!("1f147fdBD415EccF5E95D1d86b85D02aDB522102"),

@@ -55,13 +55,23 @@ export class HashTieModule extends UnsealConditionModule {
                 type_order: ["String"],
                 user_input: false,
                 description: "The value to tie to the hash",
-                required: true
+                required: true,
+                // Left unwired, this is the package's reveal value bound to the requester's key: the
+                // tie then names this package and this requester. Wire `bound_metadata_root_hash`
+                // instead for one tie per seal, shared by all processors.
+                request_input: "bound_reveal_value",
             },
            
         }
         
         
         
+        // Whoever knows the preimage ties `tied_value` to `tied_hash`. That alone stops nobody: anyone
+        // can pick a preimage of their own. It protects a path when a module that authenticates
+        // (an email, a passport) consumes `tied_hash`, because then a second party would need the
+        // requester's preimage to tie that same hash to another reply key.
+        this.replay_protection = { kind: "transfers", inputs: ["tied_value"], outputs: ["tied_hash"] };
+
         var hash_tie_proof = proofLibrary.getProof("hash_tie");
         
         var hash_tie_proof_id = this.addProof(hash_tie_proof);
@@ -123,17 +133,20 @@ export class HashTieModule extends UnsealConditionModule {
 
     /**
      * The tied value is the one the chain will substitute into the proof's `tied_value` signal, so
-     * it has to be read from the graph rather than assumed. This used to always take the seal's
-     * reveal_value, which is right only for a collection that wires `reveal_value -> tied_value`;
-     * anything else (metadata_root_hash, say) proved over one value and verified against another.
+     * it is read from the graph: whatever the collection binds `tied_value` to, by default the
+     * opening module's `bound_reveal_value`.
      *
-     * The fallback keeps direct callers and hand-built contexts working, and is exactly the old
-     * behaviour. Normalized through BigInt because the two sources are textually different
-     * renderings of the same field element -- public_package.reveal_value is already decimal, while
-     * an upstream output is the raw public signal -- and the circom witness depends on the text.
+     * There is no fallback. A tie to a value the chain does not substitute cannot verify, and a
+     * silent tie to the raw reveal value would not be bound to the requester's key. Normalized
+     * through BigInt because an upstream output is the raw public signal and the circom witness
+     * depends on the text.
      */
     override async produce(ctx: ProofProductionContext, inputs: { preimage: string }): Promise<ModuleProof> {
-        const tied_value = ctx.bound_inputs?.tied_value ?? ctx.seal.public_package.reveal_value;
+        const tied_value = ctx.bound_inputs?.tied_value;
+        if (tied_value === undefined) {
+            throw new Error("HashTieModule: nothing is bound to tied_value. Wire it to an output of the opening module "
+                + "(bound_reveal_value, or bound_metadata_root_hash for one tie per seal).");
+        }
         return this.produce_proofs(inputs.preimage, BigInt(tied_value).toString());
     }
 

@@ -8,7 +8,7 @@
 use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
-use crate::commit::{Commitments, Openings};
+use crate::commit::{opening_inputs, Commitments, Openings, Requester, OPENING_INPUTS};
 use crate::encoding::PackageBody;
 use crate::error::{exact, Error, Result};
 use crate::hybrid_kem::{encrypt_to, HybridPublic, HybridSecret, HYBRID_OVERHEAD, HYBRID_SECRET_LEN};
@@ -95,6 +95,7 @@ impl ProcessorKeys {
             unseal_root: openings.unseal_root,
             reveal_value: openings.reveal_value(&body.nonce),
             metadata_root_hash: openings.metadata_root_hash(),
+            openings: openings.clone(),
             body,
         })
     }
@@ -111,28 +112,49 @@ pub struct OpenedRequest {
     pub reveal_value: [u8; 32],
     /// The public hash of the metadata root, as the opening step outputs it.
     pub metadata_root_hash: [u8; 32],
+    openings: Openings,
 }
 
-/// Released keys, encrypted to the requester, and the hash the release receipt states.
+/// Released keys and the hash the release receipt states.
 pub struct Release {
+    /// The keys encrypted to the requester's key or, when `clear` is set, the 130 key bytes
+    /// themselves.
     pub reply: Vec<u8>,
     pub keys_hash: [u8; 32],
+    /// The requester asked for a release in the clear (`Requester::Public`).
+    pub clear: bool,
 }
 
 impl OpenedRequest {
-    /// Unsealing, second half: release the one-time keys to `reply_key`.
+    /// The public inputs the opening step of this request must carry for `requester`.
     ///
-    /// Call this only after the chained proof for `unseal_root` and `reveal_value` has been
-    /// verified. `request_hash` identifies the request and is bound into the reply.
+    /// The caller compares them with the first step of the condition path before it verifies
+    /// the path, and then releases to the same `requester`. That is what ties the released
+    /// keys to the key the path was proven for.
+    pub fn opening_inputs(&self, requester: &Requester) -> [[u8; 32]; OPENING_INPUTS] {
+        opening_inputs(&self.openings, &self.body.commitments, &self.body.nonce, &requester.key_hash())
+    }
+
+    /// Unsealing, second half: release the one-time keys to `requester`.
+    ///
+    /// Call this only after the chained proof has been verified with `opening_inputs(requester)`
+    /// as the inputs of its first step. `request_hash` identifies the request and is bound
+    /// into an encrypted reply.
     pub fn release<R: CryptoRng + ?Sized>(
         self,
-        reply_key: &HybridPublic,
+        requester: &Requester,
         request_hash: &[u8; 32],
         rng: &mut R,
     ) -> Result<Release> {
         let keys = self.secret.to_bytes();
-        let reply = encrypt_reply(reply_key, &self.package_hash, request_hash, &keys, rng)?;
-        Ok(Release { reply, keys_hash: keccak(&[keys.as_ref()]) })
+        let keys_hash = keccak(&[keys.as_ref()]);
+        match requester {
+            Requester::Key(reply_key) => {
+                let reply = encrypt_reply(reply_key, &self.package_hash, request_hash, &keys, rng)?;
+                Ok(Release { reply, keys_hash, clear: false })
+            }
+            Requester::Public => Ok(Release { reply: keys.to_vec(), keys_hash, clear: true }),
+        }
     }
 }
 

@@ -241,19 +241,9 @@ impl Sealed {
         let inner = keccak256([timestamp.as_slice(), block_hash.as_slice()].concat());
         let value_root = keccak256([entry.as_slice(), inner.as_slice()].concat());
         h.w.send(h.w.datastream, IFixtures::setKnownCall { root: value_root }.abi_encode());
-        let c = &self.package.commitments;
         PathValues {
-            opening_inputs: [
-                reveal_value.0,
-                self.openings.unseal_root,
-                self.openings.metadata_root_hash(),
-                c.c_rv,
-                c.c_root,
-                c.c_meta,
-                self.package.nonce,
-            ]
-            .map(B256::from)
-            .to_vec(),
+            // The three inputs that name the requester are filled in by `request`.
+            opening_inputs: self.opening_inputs(&seal::Requester::Public),
             opening_proof: [self.openings.rv_pre, self.openings.unseal_root, self.openings.metadata_root].concat().into(),
             entry,
             value_root,
@@ -262,7 +252,35 @@ impl Sealed {
         }
     }
 
+    /// The ten inputs of the opening step of this package, for a requester.
+    fn opening_inputs(&self, requester: &seal::Requester) -> Vec<B256> {
+        seal::opening_inputs(&self.openings, &self.package.commitments, &self.package.nonce, &requester.key_hash())
+            .map(B256::from)
+            .to_vec()
+    }
+
+    /// A request as an honest client sends it: the path is proven for the key it asks a reply to.
     fn request(&self, steps: Vec<Value>, reply_key: &seal::HybridPublic, request_hash: B256) -> Value {
+        self.request_as(steps, &seal::Requester::key(reply_key.clone()), reply_key.to_bytes().to_vec(), request_hash)
+    }
+
+    /// A request whose path is proven for `proven_for` and that asks for a reply to `reply_key`
+    /// (empty: in the clear). Only the requester inputs of the opening step are set here, so a
+    /// test can still change the others.
+    fn request_as(
+        &self,
+        mut steps: Vec<Value>,
+        proven_for: &seal::Requester,
+        reply_key: Vec<u8>,
+        request_hash: B256,
+    ) -> Value {
+        if let Some(inputs) = steps.first_mut().and_then(|s| s["public_inputs"].as_array_mut())
+            && inputs.len() == seal::OPENING_INPUTS
+        {
+            for (i, v) in self.opening_inputs(proven_for).into_iter().enumerate().skip(7) {
+                inputs[i] = json!(v);
+            }
+        }
         json!({
             "body": Bytes::from(self.body.clone()),
             "wrapped": Bytes::from(self.wrapped.clone()),
@@ -271,7 +289,7 @@ impl Sealed {
                 "unseal_root": B256::from(self.openings.unseal_root),
                 "metadata_root": B256::from(self.openings.metadata_root),
             },
-            "reply_key": Bytes::from(reply_key.to_bytes().to_vec()),
+            "reply_key": Bytes::from(reply_key),
             "request_hash": request_hash,
             "steps": steps,
             "path_proof": { "elements": [], "index": U256::ZERO },
@@ -315,6 +333,58 @@ fn seals_and_releases_only_at_a_finalized_block_where_the_path_holds() {
     assert!(seal::open_reply(&reply_secret, &sealed.package, &[0x11; 32], &r.reply).is_err());
     // And only the requester's key opens it.
     assert!(seal::open_reply(&seal::reply_keygen(&mut rng), &sealed.package, &request_hash.0, &r.reply).is_err());
+    assert!(!r.clear);
+}
+
+/// The keys go only to the key the condition path was proven for. Whoever relays a request, or
+/// the operator in front of this enclave, cannot resend its proofs with a reply key of their own.
+#[test]
+fn releases_only_to_the_requester_the_path_was_proven_for() {
+    let h = Harness::new();
+    let vk = h.verifying_key();
+    let mut rng = DeterministicRng::new([6u8; 32]);
+    let sealed = Sealed::new(&h, &vk, h.path_hash(), 0xa6);
+    let values = sealed.publish(&h);
+    h.finalize();
+    let request_hash = B256::repeat_byte(0x7e);
+    let alice = seal::reply_keygen(&mut rng);
+    let mallory = seal::reply_keygen(&mut rng);
+    let proven_for_alice = seal::Requester::key(alice.public());
+    let mallory_key = || mallory.public().to_bytes().to_vec();
+    let refused = |req: &Value| {
+        let (status, e) = h.err(h.post("/key/release", req));
+        assert_eq!((status, e.code.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, key_codes::BAD_PATH), "{}", e.message);
+        assert!(e.message.contains("not proven for the reply key"), "{}", e.message);
+    };
+
+    // Alice's proofs, resent with another reply key.
+    let steps = || h.path(Some(&values));
+    refused(&sealed.request_as(steps(), &proven_for_alice, mallory_key(), request_hash));
+    // Alice's proofs, resent as a request for a release in the clear.
+    refused(&sealed.request_as(steps(), &proven_for_alice, vec![], request_hash));
+    // A path proven for a release in the clear does not get an encrypted reply either: the
+    // request has to say what it is.
+    refused(&sealed.request_as(steps(), &seal::Requester::Public, mallory_key(), request_hash));
+
+    // The opening step is a pure function of the openings, so a second party that has seen them
+    // can redo it for a key of its own. With only public steps after it, as in this path,
+    // nothing stops that: such a path is not protected against replay, and this pins it down.
+    let r: ReleasePayload = h.ok(h.post("/key/release", &sealed.request(steps(), &mallory.public(), request_hash)));
+    assert!(seal::open_reply(&mallory, &sealed.package, &request_hash.0, &r.reply).is_ok());
+
+    // A path proven for a release in the clear: the requester chose publication.
+    let public = sealed.request_as(steps(), &seal::Requester::Public, vec![], request_hash);
+    let r: ReleasePayload = h.ok(h.post("/key/release", &public));
+    assert!(r.clear);
+    let keys = seal::ReleasedKeys::from_bytes(&r.reply).unwrap();
+    assert!(keys.check(&sealed.package).ok());
+    assert_eq!(B256::from(keys.keys_hash()), r.keysHash);
+
+    // Alice's own request is answered to Alice.
+    let r: ReleasePayload = h.ok(h.post("/key/release", &sealed.request(steps(), &alice.public(), request_hash)));
+    assert!(!r.clear);
+    assert!(seal::open_reply(&alice, &sealed.package, &request_hash.0, &r.reply).is_ok());
+    assert!(seal::open_reply(&mallory, &sealed.package, &request_hash.0, &r.reply).is_err());
 }
 
 #[test]
